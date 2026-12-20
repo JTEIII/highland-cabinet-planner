@@ -122,7 +122,7 @@ function pickerTabFor(category: string, code: string): PickerTab {
 }
 
 function placementFor(category: string, code: string): Placement {
-  if (code === 'SINK30' || code === 'SINK36') return 'none'
+  if (code === 'SINK30' || code === 'SINK36') return 'lower'
   if (code === 'OTR30' || code === 'HOOD30') return 'upper'
   if (code === 'RANGE30' || code === 'DW24' || code === 'FRIDGE36') return 'lower'
   if (category.startsWith('Tall') || category === 'Vanity - Linen') return 'both'

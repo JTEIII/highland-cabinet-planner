@@ -68,15 +68,18 @@ export function placeSkuOnIsland(layout: Layout, sku: string, offsetIn?: number)
   if (!catalog || catalog.placement === 'upper' || catalog.placement === 'none') return layout
   const dims = dimsForSku(sku, layout)
   const used = layout.island.items.reduce((sum, item) => sum + item.widthIn, 0)
+  const widthIn = dims.widthIn
+  const maxOffset = Math.max(0, layout.island.widthIn - widthIn)
   const item: PlacedItem = {
     id: newId('item'),
     sku,
     run: 'lower',
-    offsetIn: snapInches(offsetIn ?? used),
-    widthIn: dims.widthIn,
+    offsetIn: clamp(snapInches(offsetIn ?? used), 0, maxOffset),
+    widthIn,
     heightIn: dims.heightIn,
     depthIn: Math.min(dims.depthIn, layout.island.depthIn),
   }
+  if (item.offsetIn + item.widthIn > layout.island.widthIn + 0.01) return layout
   return { ...layout, island: { ...layout.island, items: [...layout.island.items, item] } }
 }
 
@@ -87,11 +90,12 @@ export function placeIslandFiller(layout: Layout, cutWidthIn: number, stockSku?:
     : customFillerSpec(cutWidthIn, 'lower', layout.room.upperHeightIn)
   if (!spec) return layout
   const used = layout.island.items.reduce((sum, item) => sum + item.widthIn, 0)
+  if (used + spec.cutWidthIn > layout.island.widthIn + 0.01) return layout
   const item: PlacedItem = {
     id: newId('item'),
     sku: spec.custom ? spec.sku : spec.stockSku,
     run: 'lower',
-    offsetIn: snapInches(used),
+    offsetIn: snapInches(Math.min(used, Math.max(0, layout.island.widthIn - spec.cutWidthIn))),
     widthIn: spec.cutWidthIn,
     heightIn: spec.heightIn,
     depthIn: spec.depthIn,
@@ -248,17 +252,27 @@ export function deleteItem(layout: Layout, wallId: string, itemId: string): Layo
   return updateWall(layout, wallId, (wall) => ({ ...wall, items: wall.items.filter((i) => i.id !== itemId) }))
 }
 
+function clampOpening(wall: Wall, opening: Opening): Opening {
+  const widthIn = Math.min(Math.max(opening.widthIn, 0.5), wall.lengthIn)
+  const maxOffset = Math.max(0, wall.lengthIn - widthIn)
+  return {
+    ...opening,
+    widthIn,
+    offsetIn: clamp(snapInches(opening.offsetIn), 0, maxOffset),
+  }
+}
+
 export function addOpening(layout: Layout, wallId: string, opening: Omit<Opening, 'id'>): Layout {
   return updateWall(layout, wallId, (wall) => ({
     ...wall,
-    openings: [...wall.openings, { ...opening, id: newId('open') }],
+    openings: [...wall.openings, clampOpening(wall, { ...opening, id: newId('open') })],
   }))
 }
 
 export function updateOpening(layout: Layout, wallId: string, openingId: string, patch: Partial<Opening>): Layout {
   return updateWall(layout, wallId, (wall) => ({
     ...wall,
-    openings: wall.openings.map((o) => (o.id === openingId ? { ...o, ...patch, id: o.id } : o)),
+    openings: wall.openings.map((o) => (o.id === openingId ? clampOpening(wall, { ...o, ...patch, id: o.id }) : o)),
   }))
 }
 

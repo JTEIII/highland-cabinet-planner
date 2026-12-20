@@ -1,3 +1,4 @@
+import type { PointerEvent, Ref } from 'react'
 import { getSku } from '../lib/catalog'
 import {
   computeWalkways,
@@ -19,6 +20,12 @@ interface Props {
   selectedWallId: string
   onSelectWall: (wallId: string) => void
   onSelectItem: (sel: Selection) => void
+  outlineOnly?: boolean
+  ghost?: { wallId: string; offsetIn: number; widthIn: number } | null
+  badge?: string | null
+  onItemPointerDown?: (sel: Selection, event: PointerEvent) => void
+  onOpeningPointerDown?: (wallId: string, openingId: string, event: PointerEvent) => void
+  svgRef?: Ref<SVGSVGElement>
 }
 
 function poly(points: { x: number; y: number }[]): string {
@@ -29,12 +36,25 @@ function wallFill(wall: Wall, selectedWallId: string): string {
   return wall.id === selectedWallId ? '#1b3a4b' : '#3d5563'
 }
 
-export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSelectItem }: Props) {
+export function PlanView({
+  layout,
+  selected,
+  selectedWallId,
+  onSelectWall,
+  onSelectItem,
+  outlineOnly = false,
+  ghost = null,
+  badge = null,
+  onItemPointerDown,
+  onOpeningPointerDown,
+  svgRef,
+}: Props) {
   const bounds = planBounds(layout)
   const walks = computeWalkways(layout)
 
   return (
     <svg
+      ref={svgRef}
       className="plan-svg"
       viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`}
       role="img"
@@ -53,6 +73,7 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
               y={label.y}
               textAnchor="middle"
               className="svg-label wall-name"
+              fontSize={4.2}
               transform={Math.abs(wall.dirY) > 0.5 ? `rotate(-90 ${label.x} ${label.y})` : undefined}
             >
               {wall.name} {formatInches(wall.lengthIn)}
@@ -60,19 +81,31 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
             {wall.openings.map((op) => {
               const p1 = wallPoint(wall, op.offsetIn, 0)
               const p2 = wallPoint(wall, op.offsetIn + op.widthIn, 0)
+              const isSel = selected?.itemId === op.id
               return (
-                <line
+                <g
                   key={op.id}
-                  x1={p1.x}
-                  y1={p1.y}
-                  x2={p2.x}
-                  y2={p2.y}
-                  stroke={op.kind === 'window' ? '#1d6f9f' : '#8a4b12'}
-                  strokeWidth={5}
-                />
+                  className="opening-hit"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onSelectWall(wall.id)
+                    onSelectItem({ wallId: wall.id, itemId: op.id })
+                  }}
+                  onPointerDown={(e) => onOpeningPointerDown?.(wall.id, op.id, e)}
+                >
+                  <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="transparent" strokeWidth={10} />
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke={isSel ? '#c45c26' : op.kind === 'window' ? '#1d6f9f' : '#8a4b12'}
+                    strokeWidth={isSel ? 6 : 5}
+                  />
+                </g>
               )
             })}
-            {wall.items.filter((item) => itemOccupiesRun(item, 'upper') && !itemOccupiesRun(item, 'lower')).map((item) => {
+            {!outlineOnly && wall.items.filter((item) => itemOccupiesRun(item, 'upper') && !itemOccupiesRun(item, 'lower')).map((item) => {
               const sku = getSku(item.sku)
               const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, { ...item, depthIn: item.depthIn || 12 }, true)
               if (!fp) return null
@@ -94,7 +127,7 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
                 />
               )
             })}
-            {wall.items.filter((item) => itemOccupiesRun(item, 'lower')).map((item) => {
+            {!outlineOnly && wall.items.filter((item) => itemOccupiesRun(item, 'lower')).map((item) => {
               const sku = getSku(item.sku)
               const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, false)
               if (!fp) return null
@@ -102,7 +135,9 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
               const filler = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
               const cx = fp.points.reduce((s, p) => s + p.x, 0) / fp.points.length
               const cy = fp.points.reduce((s, p) => s + p.y, 0) / fp.points.length
-              const fitted = fitBoxLabel(filler ? item.label ?? `F ${item.widthIn}"` : item.sku, item.widthIn)
+              const labelDepth = filler && item.widthIn <= 6 ? Math.max(item.depthIn || 24, 18) + 8 : null
+              const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
+              const fitted = fitBoxLabel(filler ? item.label ?? `F ${item.widthIn}"` : item.sku, Math.max(item.widthIn, 6))
               return (
                 <g
                   key={item.id}
@@ -111,6 +146,7 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
                     onSelectWall(wall.id)
                     onSelectItem({ wallId: wall.id, itemId: item.id })
                   }}
+                  onPointerDown={(e) => onItemPointerDown?.({ wallId: wall.id, itemId: item.id }, e)}
                 >
                   <polygon
                     points={poly(fp.points)}
@@ -119,8 +155,8 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
                     strokeWidth={isSel ? 1.6 : 0.8}
                   />
                   <text
-                    x={cx}
-                    y={cy}
+                    x={labelPoint.x}
+                    y={labelPoint.y}
                     textAnchor="middle"
                     dominantBaseline="middle"
                     className="svg-label"
@@ -137,6 +173,27 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
           </g>
         )
       })}
+      {ghost && layout.walls.filter((wall) => wall.id === ghost.wallId).map((wall) => {
+        const p1 = wallPoint(wall, ghost.offsetIn, 0)
+        const p2 = wallPoint(wall, ghost.offsetIn + ghost.widthIn, 0)
+        const p3 = wallPoint(wall, ghost.offsetIn + ghost.widthIn, 24)
+        const p4 = wallPoint(wall, ghost.offsetIn, 24)
+        return <polygon key="ghost" points={poly([p1, p2, p3, p4])} fill="rgba(196,92,38,0.25)" stroke="#c45c26" strokeDasharray="2 1.5" />
+      })}
+      {ghost && ghost.wallId === 'island' && layout.island?.enabled && (
+        <rect
+          x={layout.island.xIn + ghost.offsetIn}
+          y={layout.island.yIn}
+          width={ghost.widthIn}
+          height={layout.island.depthIn}
+          fill="rgba(196,92,38,0.25)"
+          stroke="#c45c26"
+          strokeDasharray="2 1.5"
+        />
+      )}
+      {badge && (
+        <text x={bounds.x + 8} y={bounds.y + 10} className="svg-label" fontSize={4.2}>{badge}</text>
+      )}
       {layout.island?.enabled && (
         <g
           onClick={() => onSelectWall('island')}
@@ -151,7 +208,7 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
             stroke={selectedWallId === 'island' ? '#c45c26' : '#1b3a4b'}
             strokeWidth={1}
           />
-          {layout.island.items.map((item) => {
+          {!outlineOnly && layout.island.items.map((item) => {
             const depth = Math.min(item.depthIn || 24, layout.island!.depthIn)
             const x = layout.island!.xIn + item.offsetIn
             const y = layout.island!.yIn + layout.island!.depthIn - depth
@@ -165,6 +222,7 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
                   onSelectWall('island')
                   onSelectItem({ wallId: 'island', itemId: item.id })
                 }}
+                onPointerDown={(e) => onItemPointerDown?.({ wallId: 'island', itemId: item.id }, e)}
               >
                 <rect
                   x={x}
@@ -186,12 +244,13 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
             y={layout.island.yIn + 6}
             textAnchor="middle"
             className="svg-label"
+            fontSize={4.2}
           >
             Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)}
           </text>
         </g>
       )}
-      {walks.map((walk) => (
+      {!outlineOnly && walks.map((walk) => (
         <g key={walk.id}>
           <line
             x1={walk.x1}
@@ -207,6 +266,7 @@ export function PlanView({ layout, selected, selectedWallId, onSelectWall, onSel
             y={(walk.y1 + walk.y2) / 2 - 3}
             textAnchor="middle"
             className={`svg-label ${walk.status === 'ok' ? '' : 'warn'}`}
+            fontSize={4.2}
           >
             {formatInches(walk.clearanceIn)} aisle
           </text>

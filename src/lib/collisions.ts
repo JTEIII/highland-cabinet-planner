@@ -137,6 +137,21 @@ export function collectWarnings(layout: Layout): LayoutWarning[] {
     }
   }
 
+  if (layout.island?.enabled) {
+    const island = layout.island
+    for (let i = 0; i < island.items.length; i++) {
+      const item = island.items[i]
+      if (item.offsetIn < -0.01 || item.offsetIn + item.widthIn > island.widthIn + 0.01) {
+        warnings.push(warn('error', `Island: ${item.sku} extends past the island end`, 'island', item.id))
+      }
+      for (let j = i + 1; j < island.items.length; j++) {
+        if (overlaps(item, island.items[j])) {
+          warnings.push(warn('error', `Island: ${item.sku} overlaps ${island.items[j].sku}`, 'island', item.id))
+        }
+      }
+    }
+  }
+
   for (const walk of computeWalkways(layout)) {
     if (walk.status === 'tight') {
       warnings.push(warn('error', `${walk.label} walkway is ${formatInches(walk.clearanceIn)} (tight under 36")`))

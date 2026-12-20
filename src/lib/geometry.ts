@@ -478,6 +478,20 @@ export function elevationBoxes(wall: Wall, room: RoomSettings): ElevationBox[] {
   return boxes
 }
 
+export function snapQuarterInch(value: number): number {
+  return Math.round(value * 4) / 4
+}
+
+export function snapAlongRun(offsetIn: number, widthIn: number, lengthIn: number, anchors: number[] = []): number {
+  const max = Math.max(0, lengthIn - widthIn)
+  let next = Math.min(max, Math.max(0, snapQuarterInch(offsetIn)))
+  const points = [0, max, ...anchors]
+  for (const point of points) {
+    if (Math.abs(next - point) <= 0.75) return Math.min(max, Math.max(0, snapQuarterInch(point)))
+  }
+  return next
+}
+
 export function overlaps(a: { offsetIn: number; widthIn: number }, b: { offsetIn: number; widthIn: number }): boolean {
   return a.offsetIn < b.offsetIn + b.widthIn - 0.01 && b.offsetIn < a.offsetIn + a.widthIn - 0.01
 }

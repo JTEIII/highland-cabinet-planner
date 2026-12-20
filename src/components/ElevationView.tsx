@@ -1,3 +1,4 @@
+import type { PointerEvent, Ref } from 'react'
 import { getSku } from '../lib/catalog'
 import { elevationBoxes, hoodClearance, openingRect } from '../lib/geometry'
 import { formatInches } from '../lib/inches'
@@ -10,9 +11,14 @@ interface Props {
   wall: Wall
   selected: Selection | null
   onSelectItem: (sel: Selection) => void
+  ghost?: { offsetIn: number; widthIn: number } | null
+  badge?: string | null
+  onItemPointerDown?: (sel: Selection, event: PointerEvent) => void
+  onOpeningPointerDown?: (wallId: string, openingId: string, event: PointerEvent) => void
+  svgRef?: Ref<SVGSVGElement>
 }
 
-export function ElevationView({ layout, wall, selected, onSelectItem }: Props) {
+export function ElevationView({ layout, wall, selected, onSelectItem, ghost = null, badge = null, onItemPointerDown, onOpeningPointerDown, svgRef }: Props) {
   const room = layout.room
   const padX = 10
   const padY = 12
@@ -27,6 +33,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem }: Props) {
 
   return (
     <svg
+      ref={svgRef}
       className="elev-svg"
       viewBox={`0 0 ${width} ${height}`}
       role="img"
@@ -77,16 +84,22 @@ export function ElevationView({ layout, wall, selected, onSelectItem }: Props) {
 
       {wall.openings.map((op) => {
         const r = openingRect(op, room.ceilingHeightIn)
+        const isSel = selected?.itemId === op.id
         return (
-          <g key={op.id}>
+          <g
+            key={op.id}
+            className="opening-hit"
+            onClick={() => onSelectItem({ wallId: wall.id, itemId: op.id })}
+            onPointerDown={(e) => onOpeningPointerDown?.(wall.id, op.id, e)}
+          >
             <rect
               x={padX + r.x}
               y={padY + r.y}
               width={r.w}
               height={r.h}
               fill={op.kind === 'window' ? '#d7ebf5' : '#f3e2cf'}
-              stroke={op.kind === 'window' ? '#1d6f9f' : '#8a4b12'}
-              strokeWidth={0.7}
+              stroke={isSel ? '#c45c26' : op.kind === 'window' ? '#1d6f9f' : '#8a4b12'}
+              strokeWidth={isSel ? 1.2 : 0.7}
             />
             <text x={padX + r.x + r.w / 2} y={padY + r.y + r.h / 2} textAnchor="middle" className="svg-tiny">
               {op.kind === 'window' ? 'WIN' : 'DOOR'} {formatInches(op.widthIn)}
@@ -112,8 +125,12 @@ export function ElevationView({ layout, wall, selected, onSelectItem }: Props) {
           <g
             key={box.item.id}
             onClick={() => onSelectItem({ wallId: wall.id, itemId: box.item.id })}
+            onPointerDown={(e) => onItemPointerDown?.({ wallId: wall.id, itemId: box.item.id }, e)}
             className="elev-item"
           >
+            <clipPath id={`clip-${box.item.id}`}>
+              <rect x={padX + box.x + 0.55} y={padY + box.y + 0.4} width={Math.max(0.4, box.w - 1.1)} height={Math.max(0.4, box.h - 0.8)} />
+            </clipPath>
             <rect
               x={padX + box.x}
               y={padY + box.y}
@@ -138,6 +155,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem }: Props) {
               y={padY + box.y + Math.min(box.h / 2, 10)}
               textAnchor="middle"
               className="svg-label"
+              clipPath={`url(#clip-${box.item.id})`}
               fontSize={fitBoxLabel(filler ? box.item.label ?? `F ${box.item.widthIn}"` : box.item.sku, box.w).fontSize}
             >
               {fitBoxLabel(filler ? box.item.label ?? `F ${box.item.widthIn}"` : box.item.sku, box.w).text}
@@ -156,18 +174,34 @@ export function ElevationView({ layout, wall, selected, onSelectItem }: Props) {
         )
       })}
 
+      {ghost && (
+        <rect
+          x={padX + ghost.offsetIn}
+          y={padY + 8}
+          width={ghost.widthIn}
+          height={room.ceilingHeightIn - 16}
+          fill="rgba(196,92,38,0.18)"
+          stroke="#c45c26"
+          strokeDasharray="2 1.5"
+        />
+      )}
+      {badge && (
+        <text x={padX + 2} y={padY + 8} className="svg-label" fontSize={4.2}>{badge}</text>
+      )}
+
       {hood && (
         <text
           x={padX + hood.range.offsetIn + hood.range.widthIn / 2}
           y={yFromFloor(room.counterHeightIn + hood.clearanceIn / 2)}
           textAnchor="middle"
           className={`svg-label ${hood.clearanceIn < hood.requiredIn ? 'warn' : ''}`}
+          fontSize={4.2}
         >
           {formatInches(hood.clearanceIn)} clr
         </text>
       )}
 
-      <text x={padX + wall.lengthIn / 2} y={height - 2} textAnchor="middle" className="svg-label">
+      <text x={padX + wall.lengthIn / 2} y={height - 2} textAnchor="middle" className="svg-label" fontSize={4.2}>
         {wall.name} · {formatInches(wall.lengthIn)}
       </text>
     </svg>

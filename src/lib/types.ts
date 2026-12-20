@@ -9,6 +9,17 @@ export const FINISHES = [
   'Nano Green',
 ] as const
 
+export const DOOR_STYLES = [
+  { code: 'S-LUX', finish: 'Shaker Luxe' },
+  { code: 'S-MSL', finish: 'Shaker Modern Slate' },
+  { code: 'S-WHS', finish: 'Shaker White' },
+  { code: 'S-GRY', finish: 'Shaker Grey' },
+  { code: 'S-ONX', finish: 'Onyx Black' },
+  { code: 'S-BLU', finish: 'Signature Blue' },
+  { code: 'N-WHT', finish: 'Nano White' },
+  { code: 'N-GRN', finish: 'Nano Green' },
+] as const
+
 export type Finish = (typeof FINISHES)[number]
 
 export const PICKER_TABS = [
