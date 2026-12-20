@@ -1,0 +1,187 @@
+export const FINISHES = [
+  'Shaker Luxe',
+  'Shaker Modern Slate',
+  'Shaker White',
+  'Shaker Grey',
+  'Onyx Black',
+  'Signature Blue',
+  'Nano White',
+  'Nano Green',
+] as const
+
+export type Finish = (typeof FINISHES)[number]
+
+export const PICKER_TABS = [
+  'Base',
+  'Drawer Base',
+  'Sink Base',
+  'Corner',
+  'Wall',
+  'Fridge Wall',
+  'Tall',
+  'Vanity',
+  'Fillers & Panels',
+  'Appliances',
+] as const
+
+export type PickerTab = (typeof PICKER_TABS)[number]
+
+export type RunKind = 'lower' | 'upper'
+
+export type Placement = 'lower' | 'upper' | 'both' | 'none'
+
+export type UpperHeight = 30 | 36 | 42
+
+export type RoomPresetId =
+  | 'single-wall'
+  | 'l-shape'
+  | 'u-shape'
+  | 'galley'
+  | 'kitchen-island'
+  | 'bath-vanity'
+
+export type WallRole =
+  | 'north'
+  | 'west'
+  | 'east'
+  | 'south'
+  | 'free'
+
+export interface CatalogItem {
+  code: string
+  category: string
+  widthIn: number | null
+  heightIn: number | null
+  depthIn: number | null
+  description: string
+  catalogPage: number
+  pdfPage: number
+  notes: string
+  pickerTab: PickerTab
+  placement: Placement
+  isCorner: boolean
+  isFiller: boolean
+  isPanel: boolean
+  isAppliance: boolean
+  isSynthetic: boolean
+  cornerAlongAdjacentIn: number | null
+}
+
+export interface PlacedItem {
+  id: string
+  sku: string
+  run: RunKind
+  offsetIn: number
+  widthIn: number
+  heightIn: number
+  depthIn: number
+  cutWidthIn?: number
+  stockSku?: string
+  hand?: 'L' | 'R'
+  label?: string
+}
+
+export interface Opening {
+  id: string
+  kind: 'window' | 'door'
+  offsetIn: number
+  widthIn: number
+  heightIn: number
+  sillIn: number
+}
+
+export interface Wall {
+  id: string
+  name: string
+  lengthIn: number
+  role: WallRole
+  originX: number
+  originY: number
+  dirX: number
+  dirY: number
+  inwardX: number
+  inwardY: number
+  items: PlacedItem[]
+  openings: Opening[]
+}
+
+export interface Island {
+  enabled: boolean
+  name: string
+  xIn: number
+  yIn: number
+  widthIn: number
+  depthIn: number
+  items: PlacedItem[]
+}
+
+export interface RoomSettings {
+  ceilingHeightIn: number
+  counterHeightIn: number
+  baseHeightIn: number
+  topThicknessIn: number
+  backsplashGapIn: number
+  upperHeightIn: UpperHeight
+  toeKickIn: number
+}
+
+export interface Layout {
+  version: 1
+  id: string
+  name: string
+  finish: Finish
+  preset: RoomPresetId | 'custom'
+  room: RoomSettings
+  walls: Wall[]
+  island: Island | null
+}
+
+export interface SavedLayoutIndex {
+  id: string
+  name: string
+  updatedAt: string
+}
+
+export type WarningSeverity = 'error' | 'warn' | 'info'
+
+export interface LayoutWarning {
+  id: string
+  severity: WarningSeverity
+  wallId?: string
+  itemId?: string
+  message: string
+}
+
+export interface RunMath {
+  wallLengthIn: number
+  usedIn: number
+  remainingIn: number
+  over: boolean
+}
+
+export interface Walkway {
+  id: string
+  label: string
+  clearanceIn: number
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  status: 'ok' | 'standard-tight' | 'tight'
+}
+
+export interface BomRow {
+  sku: string
+  qty: number
+  category: string
+  description: string
+  widthIn: number | null
+  heightIn: number | null
+  depthIn: number | null
+  notes: string[]
+}
+
+export interface Selection {
+  wallId: string | 'island'
+  itemId: string
+}
