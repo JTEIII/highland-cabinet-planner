@@ -1,5 +1,8 @@
-import type { PointerEvent, Ref } from 'react'
+import { useState, type PointerEvent } from 'react'
 import { BathFixturePlan } from './BathFixtureGraphics'
+import { useSvgZoom } from './useSvgZoom'
+import { ZoomBar } from './ZoomBar'
+import { formatViewBox } from '../lib/zoom'
 import { getSku, isBathFixtureSku } from '../lib/catalog'
 import {
   computeWalkways,
@@ -29,7 +32,10 @@ interface Props {
   badge?: string | null
   onItemPointerDown?: (sel: Selection, event: PointerEvent) => void
   onOpeningPointerDown?: (wallId: string, openingId: string, event: PointerEvent) => void
-  svgRef?: Ref<SVGSVGElement>
+  onSvgChange?: (node: SVGSVGElement | null) => void
+  title?: string
+  zoomable?: boolean
+  onCancelDrag?: () => void
 }
 
 function poly(points: { x: number; y: number }[]): string {
@@ -51,19 +57,74 @@ export function PlanView({
   badge = null,
   onItemPointerDown,
   onOpeningPointerDown,
-  svgRef,
+  onSvgChange,
+  title,
+  zoomable = false,
+  onCancelDrag,
 }: Props) {
   const bounds = planBounds(layout)
   const walks = computeWalkways(layout)
+  const [svg, setSvg] = useState<SVGSVGElement | null>(null)
+  const zoom = useSvgZoom(bounds, svg, zoomable, onCancelDrag)
+  const setSvgRef = (node: SVGSVGElement | null) => {
+    setSvg(node)
+    onSvgChange?.(node)
+  }
+  const focusPoint = () => {
+    if (selected?.wallId === 'island' && layout.island?.enabled) {
+      const item = layout.island.items.find((row) => row.id === selected.itemId)
+      if (item) {
+        const rect = islandItemPlanRect(layout.island, item.offsetIn, item.widthIn, Math.min(item.depthIn || layout.island.depthIn, layout.island.depthIn))
+        return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
+      }
+      const box = islandPlanBox(layout.island)
+      return { x: box.x + box.w / 2, y: box.y + box.h / 2 }
+    }
+    const wall = layout.walls.find((row) => row.id === (selected?.wallId || selectedWallId)) ?? layout.walls[0]
+    if (wall) {
+      const item = wall.items.find((row) => row.id === selected?.itemId)
+        ?? wall.items.filter((row) => itemOccupiesRun(row, 'lower')).sort((a, b) => a.offsetIn - b.offsetIn)[0]
+      if (item) return wallPoint(wall, item.offsetIn + item.widthIn / 2, Math.max(6, (item.depthIn || 24) / 2))
+      return wallPoint(wall, wall.lengthIn / 2, 12)
+    }
+    return { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }
+  }
+  const startItem = (sel: Selection, event: PointerEvent) => {
+    event.stopPropagation()
+    if (zoom.blockItemDragRef.current) return
+    onItemPointerDown?.(sel, event)
+  }
+  const startOpening = (wallId: string, openingId: string, event: PointerEvent) => {
+    event.stopPropagation()
+    if (zoom.blockItemDragRef.current) return
+    onOpeningPointerDown?.(wallId, openingId, event)
+  }
 
   return (
+    <>
+    {title && (
+      <div className="view-card-head">
+        <h3>{title}</h3>
+        {zoomable && (
+          <ZoomBar
+            zoom={zoom.zoom}
+            onZoomOut={() => zoom.zoomOut(focusPoint())}
+            onZoomIn={() => zoom.zoomIn(focusPoint())}
+            onReset={zoom.resetZoom}
+          />
+        )}
+      </div>
+    )}
     <svg
-      ref={svgRef}
-      className="plan-svg"
-      viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`}
+      ref={setSvgRef}
+      className={`plan-svg${zoom.zoom.scale > 1 ? ' zoom-active' : ''}${zoom.gestureLock ? ' dragging-active' : ''}`}
+      viewBox={formatViewBox(zoom.viewBox)}
       preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label="Top-down cabinet plan"
+      data-testid={zoomable ? 'plan-svg' : undefined}
+      data-scale={zoom.zoom.scale}
+      {...zoom.svgHandlers}
     >
       <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill="#f7f4ee" />
       {layout.walls.map((wall) => {
@@ -90,13 +151,13 @@ export function PlanView({
               return (
                 <g
                   key={op.id}
-                  className="opening-hit"
+                  className="opening-hit draggable"
                   onClick={(e) => {
                     e.stopPropagation()
                     onSelectWall(wall.id)
                     onSelectItem({ wallId: wall.id, itemId: op.id })
                   }}
-                  onPointerDown={(e) => onOpeningPointerDown?.(wall.id, op.id, e)}
+                  onPointerDown={(e) => startOpening(wall.id, op.id, e)}
                 >
                   <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="transparent" strokeWidth={10} />
                   <line
@@ -118,6 +179,7 @@ export function PlanView({
               return (
                 <polygon
                   key={`u-${item.id}`}
+                  className="zoom-item draggable"
                   points={poly(fp.points)}
                   fill="none"
                   stroke={isSel ? '#c45c26' : '#5b7c8d'}
@@ -129,6 +191,7 @@ export function PlanView({
                     onSelectWall(wall.id)
                     onSelectItem({ wallId: wall.id, itemId: item.id })
                   }}
+                  onPointerDown={(e) => startItem({ wallId: wall.id, itemId: item.id }, e)}
                 />
               )
             })}
@@ -152,12 +215,13 @@ export function PlanView({
               return (
                 <g
                   key={item.id}
+                  className="zoom-item draggable"
                   onClick={(e) => {
                     e.stopPropagation()
                     onSelectWall(wall.id)
                     onSelectItem({ wallId: wall.id, itemId: item.id })
                   }}
-                  onPointerDown={(e) => onItemPointerDown?.({ wallId: wall.id, itemId: item.id }, e)}
+                  onPointerDown={(e) => startItem({ wallId: wall.id, itemId: item.id }, e)}
                 >
                   {fixture ? (
                     <BathFixturePlan wall={wall} item={item} selected={isSel} />
@@ -244,12 +308,13 @@ export function PlanView({
             return (
               <g
                 key={item.id}
+                className="zoom-item draggable"
                 onClick={(e) => {
                   e.stopPropagation()
                   onSelectWall('island')
                   onSelectItem({ wallId: 'island', itemId: item.id })
                 }}
-                onPointerDown={(e) => onItemPointerDown?.({ wallId: 'island', itemId: item.id }, e)}
+                onPointerDown={(e) => startItem({ wallId: 'island', itemId: item.id }, e)}
               >
                 <rect
                   x={rect.x}
@@ -311,5 +376,6 @@ export function PlanView({
         </g>
       ))}
     </svg>
+    </>
   )
 }

@@ -202,6 +202,7 @@ export default function App() {
   const [linkError, setLinkError] = useState<string | null>(boot.linkError)
   const [previousLayout, setPreviousLayout] = useState<Layout | null>(boot.previousLayout)
   const [copiedLink, setCopiedLink] = useState(false)
+  const [viewEpoch, setViewEpoch] = useState(0)
   const [shareFallback, setShareFallback] = useState<string | null>(null)
   const [badge, setBadge] = useState<string | null>(null)
   const [ghost, setGhost] = useState<{ wallId: string; offsetIn: number; widthIn: number } | null>(null)
@@ -216,6 +217,7 @@ export default function App() {
   const skipClickRef = useRef(false)
   const trayHoldTimerRef = useRef<number | null>(null)
   const trayArmedRef = useRef(false)
+  const dragSnapshotRef = useRef<{ kind: 'item' | 'opening'; wallId: string; id: string; offsetIn: number } | null>(null)
 
   useEffect(() => {
     layoutRef.current = layout
@@ -262,6 +264,7 @@ export default function App() {
   }
 
   const loadLayoutIntoUi = (next: Layout, nextStep: Step = step, rememberUndo = false) => {
+    setViewEpoch((epoch) => epoch + 1)
     setUndoLayout(rememberUndo ? layout : null)
     setLayout(next)
     setWallId(next.walls[0]?.id ?? '')
@@ -322,6 +325,7 @@ export default function App() {
       }
       const previous = rememberPreLinkBackup(layoutRef.current)
       autosaveLayout(decoded.layout)
+      setViewEpoch((epoch) => epoch + 1)
       setUndoLayout(null)
       setLayout(decoded.layout)
       setWallId(decoded.layout.walls[0]?.id ?? '')
@@ -479,6 +483,7 @@ export default function App() {
     const up = (event: PointerEvent) => {
       const drag = dragRef.current
       dragRef.current = null
+      dragSnapshotRef.current = null
       trayArmedRef.current = false
       clearTrayHold()
       setGhost(null)
@@ -509,11 +514,40 @@ export default function App() {
     }
   }, [])
 
+  const cancelDrag = () => {
+    const snap = dragSnapshotRef.current
+    dragRef.current = null
+    dragMovedRef.current = false
+    dragSnapshotRef.current = null
+    trayArmedRef.current = false
+    if (trayHoldTimerRef.current != null) {
+      window.clearTimeout(trayHoldTimerRef.current)
+      trayHoldTimerRef.current = null
+    }
+    setGhost(null)
+    setBadge(null)
+    if (!snap) return
+    setLayout((prev) => {
+      if (snap.kind === 'item') return setItemOffset(prev, snap.wallId, snap.id, snap.offsetIn)
+      return updateOpening(prev, snap.wallId, snap.id, { offsetIn: snap.offsetIn })
+    })
+  }
+
   const beginDrag = (drag: DragState, event: ReactPointerEvent, prevent = true) => {
     if (prevent) event.preventDefault()
     dragRef.current = drag
     dragMovedRef.current = false
     dragStartRef.current = { x: event.clientX, y: event.clientY }
+    if (drag.kind === 'item') {
+      const current = layoutRef.current
+      const item = (drag.wallId === 'island' ? current.island?.items : current.walls.find((w) => w.id === drag.wallId)?.items)?.find((i) => i.id === drag.itemId)
+      dragSnapshotRef.current = item ? { kind: 'item', wallId: drag.wallId, id: drag.itemId, offsetIn: item.offsetIn } : null
+    } else if (drag.kind === 'opening') {
+      const opening = layoutRef.current.walls.find((w) => w.id === drag.wallId)?.openings.find((o) => o.id === drag.openingId)
+      dragSnapshotRef.current = opening ? { kind: 'opening', wallId: drag.wallId, id: drag.openingId, offsetIn: opening.offsetIn } : null
+    } else {
+      dragSnapshotRef.current = null
+    }
     if (drag.kind !== 'tray') {
       trayArmedRef.current = true
       return
@@ -707,8 +741,17 @@ export default function App() {
           </div>
           <div className="step1-grid">
           <div className="view-card outline-card">
-            <h3>Room outline</h3>
-            <PlanView layout={layout} selected={null} selectedWallId={wall?.id ?? ''} onSelectWall={setWallId} onSelectItem={() => undefined} outlineOnly />
+            <PlanView
+              key={`outline-${layout.id}-${viewEpoch}`}
+              title="Room outline"
+              zoomable
+              layout={layout}
+              selected={null}
+              selectedWallId={wall?.id ?? ''}
+              onSelectWall={setWallId}
+              onSelectItem={() => undefined}
+              outlineOnly
+            />
           </div>
           <div className="step1-fields">
           <div className="room-grid">
@@ -777,8 +820,10 @@ export default function App() {
           </div>
           <div className="views">
             <div className="view-card">
-              <h3>Plan</h3>
               <PlanView
+                key={`plan-${layout.id}-${viewEpoch}`}
+                title="Plan"
+                zoomable
                 layout={layout}
                 selected={selected}
                 selectedWallId={wall?.id ?? ''}
@@ -786,24 +831,28 @@ export default function App() {
                 onSelectItem={setSelected}
                 ghost={ghost}
                 badge={badge}
-                svgRef={planRef}
+                onSvgChange={(node) => { planRef.current = node }}
                 onItemPointerDown={startItemDrag}
                 onOpeningPointerDown={startOpeningDrag}
+                onCancelDrag={cancelDrag}
               />
             </div>
             <div className="view-card">
-              <h3>Elevation · {wall?.name}</h3>
               {wall && (
                 <ElevationView
+                  key={`elev-${wall.id}-${viewEpoch}`}
+                  title={`Elevation · ${wall.name}`}
+                  zoomable
                   layout={layout}
                   wall={wall}
                   selected={selected}
                   onSelectItem={setSelected}
                   ghost={ghost}
                   badge={badge}
-                  svgRef={elevRef}
+                  onSvgChange={(node) => { elevRef.current = node }}
                   onItemPointerDown={startItemDrag}
                   onOpeningPointerDown={startOpeningDrag}
+                  onCancelDrag={cancelDrag}
                 />
               )}
             </div>
@@ -864,8 +913,10 @@ export default function App() {
           )}
           <div className="views">
             <div className="view-card">
-              <h3>Top-Down Plan</h3>
               <PlanView
+                key={`plan-${layout.id}-${viewEpoch}`}
+                title="Top-Down Plan"
+                zoomable
                 layout={layout}
                 selected={selected}
                 selectedWallId={hostId}
@@ -873,24 +924,28 @@ export default function App() {
                 onSelectItem={setSelected}
                 ghost={ghost}
                 badge={badge}
-                svgRef={planRef}
+                onSvgChange={(node) => { planRef.current = node }}
                 onItemPointerDown={startItemDrag}
                 onOpeningPointerDown={startOpeningDrag}
+                onCancelDrag={cancelDrag}
               />
             </div>
             <div className="view-card">
-              <h3>Wall Elevation</h3>
               {activeWall && (
                 <ElevationView
+                  key={`elev-${activeWall.id}-${viewEpoch}`}
+                  title="Wall Elevation"
+                  zoomable
                   layout={layout}
                   wall={activeWall}
                   selected={selected}
                   onSelectItem={setSelected}
                   ghost={ghost}
                   badge={badge}
-                  svgRef={elevRef}
+                  onSvgChange={(node) => { elevRef.current = node }}
                   onItemPointerDown={startItemDrag}
                   onOpeningPointerDown={startOpeningDrag}
+                  onCancelDrag={cancelDrag}
                 />
               )}
             </div>
@@ -1024,12 +1079,12 @@ export default function App() {
         <p>{DOOR_STYLES.find((s) => s.finish === layout.finish)?.code} · {layout.finish} · Ceiling {formatInches(layout.room.ceilingHeightIn)} · Uppers {formatInches(layout.room.upperHeightIn)}</p>
         <div className="print-card">
         <h2>Top-Down Plan</h2>
-        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} />
+        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} />
         </div>
         {layout.walls.map((w) => (
           <div key={w.id} className="print-card">
             <h2>{w.name} Elevation</h2>
-            <ElevationView layout={layout} wall={w} selected={null} onSelectItem={() => undefined} />
+            <ElevationView layout={layout} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} />
             <p>
               {w.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}
               {w.openings.length > 0 ? ` · ${w.openings.map((op) => `${op.kind} ${formatInches(op.widthIn)} @ ${formatInches(op.offsetIn)}`).join(' · ')}` : ''}

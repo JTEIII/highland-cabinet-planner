@@ -1,5 +1,8 @@
-import type { PointerEvent, Ref } from 'react'
+import { useState, type PointerEvent } from 'react'
 import { BathFixtureElevation } from './BathFixtureGraphics'
+import { useSvgZoom } from './useSvgZoom'
+import { ZoomBar } from './ZoomBar'
+import { formatViewBox } from '../lib/zoom'
 import { getSku, isBathFixtureSku } from '../lib/catalog'
 import { elevationBoxes, hoodClearance, openingRect } from '../lib/geometry'
 import { formatInches } from '../lib/inches'
@@ -16,7 +19,10 @@ interface Props {
   badge?: string | null
   onItemPointerDown?: (sel: Selection, event: PointerEvent) => void
   onOpeningPointerDown?: (wallId: string, openingId: string, event: PointerEvent) => void
-  svgRef?: Ref<SVGSVGElement>
+  onSvgChange?: (node: SVGSVGElement | null) => void
+  title?: string
+  zoomable?: boolean
+  onCancelDrag?: () => void
 }
 
 function counterSpans(wall: Wall): { start: number; end: number }[] {
@@ -34,7 +40,7 @@ function dimensionTicks(lengthIn: number): number[] {
   return ticks
 }
 
-export function ElevationView({ layout, wall, selected, onSelectItem, ghost = null, badge = null, onItemPointerDown, onOpeningPointerDown, svgRef }: Props) {
+export function ElevationView({ layout, wall, selected, onSelectItem, ghost = null, badge = null, onItemPointerDown, onOpeningPointerDown, onSvgChange, title, zoomable = false, onCancelDrag }: Props) {
   const room = layout.room
   const padX = 10
   const padY = 12
@@ -56,15 +62,54 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
   const yFromFloor = (inchesFromFloor: number) => padY + (room.ceilingHeightIn - inchesFromFloor)
   const floorY = yFromFloor(0)
   const dimY = floorY + 8
+  const bounds = { x: 0, y: 0, w: width, h: height }
+  const [svg, setSvg] = useState<SVGSVGElement | null>(null)
+  const zoom = useSvgZoom(bounds, svg, zoomable, onCancelDrag)
+  const setSvgRef = (node: SVGSVGElement | null) => {
+    setSvg(node)
+    onSvgChange?.(node)
+  }
+  const focusPoint = () => {
+    const box = boxes.find((row) => row.item.id === selected?.itemId) ?? boxes[0]
+    if (box) return { x: padX + box.x + box.w / 2, y: padY + box.y + box.h / 2 }
+    return { x: padX + wall.lengthIn / 2, y: height / 2 }
+  }
+  const startItem = (sel: Selection, event: PointerEvent) => {
+    event.stopPropagation()
+    if (zoom.blockItemDragRef.current) return
+    onItemPointerDown?.(sel, event)
+  }
+  const startOpening = (wallId: string, openingId: string, event: PointerEvent) => {
+    event.stopPropagation()
+    if (zoom.blockItemDragRef.current) return
+    onOpeningPointerDown?.(wallId, openingId, event)
+  }
 
   return (
+    <>
+    {title && (
+      <div className="view-card-head">
+        <h3>{title}</h3>
+        {zoomable && (
+          <ZoomBar
+            zoom={zoom.zoom}
+            onZoomOut={() => zoom.zoomOut(focusPoint())}
+            onZoomIn={() => zoom.zoomIn(focusPoint())}
+            onReset={zoom.resetZoom}
+          />
+        )}
+      </div>
+    )}
     <svg
-      ref={svgRef}
-      className="elev-svg"
-      viewBox={`0 0 ${width} ${height}`}
+      ref={setSvgRef}
+      className={`elev-svg${zoom.zoom.scale > 1 ? ' zoom-active' : ''}${zoom.gestureLock ? ' dragging-active' : ''}`}
+      viewBox={formatViewBox(zoom.viewBox)}
       preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label={`${wall.name} front elevation`}
+      data-testid={zoomable ? 'elev-svg' : undefined}
+      data-scale={zoom.zoom.scale}
+      {...zoom.svgHandlers}
     >
       <rect x={0} y={0} width={width} height={height} fill="#f7f4ee" />
       <rect x={padX} y={padY} width={wall.lengthIn} height={room.ceilingHeightIn} fill="#fffdf8" stroke="#1b3a4b" strokeWidth={0.6} />
@@ -144,9 +189,9 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
         return (
           <g
             key={op.id}
-            className="opening-hit"
+            className="opening-hit draggable"
             onClick={() => onSelectItem({ wallId: wall.id, itemId: op.id })}
-            onPointerDown={(e) => onOpeningPointerDown?.(wall.id, op.id, e)}
+            onPointerDown={(e) => startOpening(wall.id, op.id, e)}
           >
             <rect
               x={padX + r.x}
@@ -182,8 +227,8 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
           <g
             key={box.item.id}
             onClick={() => onSelectItem({ wallId: wall.id, itemId: box.item.id })}
-            onPointerDown={(e) => onItemPointerDown?.({ wallId: wall.id, itemId: box.item.id }, e)}
-            className="elev-item"
+            onPointerDown={(e) => startItem({ wallId: wall.id, itemId: box.item.id }, e)}
+            className="elev-item draggable"
           >
             {fixture ? (
               <>
@@ -288,5 +333,6 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
         {wall.name} · {formatInches(wall.lengthIn)}
       </text>
     </svg>
+    </>
   )
 }
