@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { ElevationView } from './components/ElevationView'
 import { InchField } from './components/InchField'
 import { PlanView } from './components/PlanView'
-import { applianceBom, bomToCsv, bomToTsv, buildBom, highlandOrderBom } from './lib/bom'
+import { applianceBom, bathFixtureBom, bomToCsv, bomToTsv, buildBom, highlandOrderBom } from './lib/bom'
 import { skuDimsLabel } from './lib/catalog'
 import { collectWarnings } from './lib/collisions'
 import { fillerCapNotice, STANDARD_FILLER_SKUS } from './lib/fillers'
-import { islandAsWall, largestGap, runMath, snapAlongRun } from './lib/geometry'
+import { islandAsWall, islandOrientationLabel, largestGap, runMath, snapAlongRun } from './lib/geometry'
 import { formatInches, parseInches } from './lib/inches'
 import { formatRunReadout } from './lib/readout'
 import {
@@ -25,7 +25,7 @@ import {
   switchUpperHeight,
   updateOpening,
 } from './lib/layout'
-import { createLayoutFromPreset, renameWall, setIslandSize, setWallLength } from './lib/rooms'
+import { createLayoutFromPreset, renameWall, rotateIsland, setIslandPosition, setIslandSize, setWallLength } from './lib/rooms'
 import { createSampleLShape } from './lib/sample'
 import { buildShareUrl, decodeLayoutFromUrlOrToken } from './lib/shareLink'
 import {
@@ -88,6 +88,14 @@ const STEP2_TOOLS = [
   { id: 'DW24', label: 'Dishwasher' },
   { id: 'FRIDGE36', label: 'Refrigerator' },
   { id: 'OTR30', label: 'OTR Microwave' },
+] as const
+
+const BATH_STEP2_TOOLS = [
+  { id: 'TOILET', label: 'Toilet' },
+  { id: 'TUB60', label: 'Tub 60"' },
+  { id: 'TUB30', label: 'Alcove Tub' },
+  { id: 'SHOWER36', label: 'Shower 36"' },
+  { id: 'SHOWER60', label: 'Shower 60"' },
 ] as const
 
 function freshLayout(): Layout {
@@ -224,6 +232,7 @@ export default function App() {
   const bom = useMemo(() => buildBom(layout), [layout])
   const orderBom = useMemo(() => highlandOrderBom(bom), [bom])
   const applianceRows = useMemo(() => applianceBom(bom), [bom])
+  const fixtureRows = useMemo(() => bathFixtureBom(bom), [bom])
   const lowerMath = activeWall ? runMath(layout, activeWall, 'lower') : null
   const upperMath = wall ? runMath(layout, wall, 'upper') : null
   const lowerGap = activeWall ? largestGap(layout, activeWall, 'lower') : null
@@ -549,7 +558,7 @@ export default function App() {
     patch(placeSku(layout, wall.id, sku))
   }
 
-  const placeStep2 = (id: (typeof STEP2_TOOLS)[number]['id']) => {
+  const placeStep2 = (id: (typeof STEP2_TOOLS)[number]['id'] | (typeof BATH_STEP2_TOOLS)[number]['id']) => {
     if (!wall) return
     if (id === 'window') {
       patch(addOpening(layout, wall.id, { kind: 'window', offsetIn: 24, widthIn: 36, heightIn: 36, sillIn: 42 }))
@@ -732,6 +741,13 @@ export default function App() {
               <>
                 <InchField label="Island width" value={layout.island.widthIn} min={24} onChange={(v) => patch(setIslandSize(layout, v, layout.island!.depthIn))} />
                 <InchField label="Island depth" value={layout.island.depthIn} min={24} onChange={(v) => patch(setIslandSize(layout, layout.island!.widthIn, v))} />
+                <InchField label="Island X" value={layout.island.xIn} min={0} onChange={(v) => patch(setIslandPosition(layout, v, layout.island!.yIn))} />
+                <InchField label="Island Y" value={layout.island.yIn} min={0} onChange={(v) => patch(setIslandPosition(layout, layout.island!.xIn, v))} />
+                <div className="field">
+                  <span>Island orientation</span>
+                  <button type="button" onClick={() => patch(rotateIsland(layout))}>Rotate 90°</button>
+                  <span className="muted">{islandOrientationLabel(layout.island)}</span>
+                </div>
               </>
             )}
           </div>
@@ -752,6 +768,9 @@ export default function App() {
             </div>
             <div className="tool-row">
               {STEP2_TOOLS.map((tool) => (
+                <button key={tool.id} type="button" onClick={() => placeStep2(tool.id)}>{tool.label}</button>
+              ))}
+              {layout.preset === 'bath-vanity' && BATH_STEP2_TOOLS.map((tool) => (
                 <button key={tool.id} type="button" onClick={() => placeStep2(tool.id)}>{tool.label}</button>
               ))}
             </div>
@@ -825,6 +844,12 @@ export default function App() {
               ))}
               {layout.island?.enabled && <button type="button" className={islandSelected ? 'active' : ''} onClick={() => { setWallId('island'); setSelected(null) }}>Island</button>}
             </div>
+            {islandSelected && layout.island && (
+              <div className="choice-row" style={{ marginTop: 8 }}>
+                <button type="button" onClick={() => patch(rotateIsland(layout))}>Rotate island 90°</button>
+                <span className="muted">{islandOrientationLabel(layout.island)}</span>
+              </div>
+            )}
           </div>
           {lowerMath && (
             <div className="mathbar" data-testid="filler-math">
@@ -885,7 +910,7 @@ export default function App() {
           <div className="panel tray">
             <h3>Cabinet & Filler Tray</h3>
             <div className="choice-row">
-              {(['Base', 'Wall', 'Tall', 'Vanity', 'Fillers'] as TrayTab[]).map((tab) => (
+              {(['Base', 'Wall', 'Tall', 'Vanity', 'Bath Fixtures', 'Fillers'] as TrayTab[]).map((tab) => (
                 <button key={tab} type="button" className={trayTab === tab ? 'active' : ''} onClick={() => setTrayTab(tab)}>{tab === 'Wall' ? 'Wall/Uppers' : tab === 'Fillers' ? 'Fillers & Panels' : tab}</button>
               ))}
               {trayTab === 'Wall' && (
@@ -956,6 +981,9 @@ export default function App() {
               </div>
             </div>
             <p className="muted">{layout.name} · {DOOR_STYLES.find((s) => s.finish === layout.finish)?.code} · {layout.finish}</p>
+            {layout.island?.enabled && (
+              <p className="muted">Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)} · {islandOrientationLabel(layout.island)}</p>
+            )}
             <div className="table-wrap">
               <table>
                 <thead><tr><th>SKU</th><th>Qty</th><th>Category</th><th>Description</th><th>W × H × D</th><th>Notes</th></tr></thead>
@@ -974,6 +1002,12 @@ export default function App() {
               <div className="appliance-list">
                 <h3>Appliances (not Highland SKUs)</h3>
                 <ul>{applianceRows.map((row) => <li key={row.sku}>{row.sku} × {row.qty} · {row.description}</li>)}</ul>
+              </div>
+            )}
+            {fixtureRows.length > 0 && (
+              <div className="appliance-list">
+                <h3>Bath fixtures (not Highland SKUs)</h3>
+                <ul>{fixtureRows.map((row) => <li key={row.sku}>{row.sku} × {row.qty} · {row.description}</li>)}</ul>
               </div>
             )}
           </div>
@@ -1003,7 +1037,7 @@ export default function App() {
           </div>
         ))}
         {layout.island?.enabled && (
-          <p>Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)}: {layout.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
+          <p>Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)} · {islandOrientationLabel(layout.island)}: {layout.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
         )}
         <div className="print-card">
         <h2>Parts & filler cut list</h2>

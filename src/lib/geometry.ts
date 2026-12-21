@@ -4,6 +4,7 @@ import { upperBottomIn, upperTopIn } from './rooms'
 import type {
   CatalogItem,
   Island,
+  IslandRotation,
   Layout,
   Opening,
   PlacedItem,
@@ -255,18 +256,67 @@ export function cornerFootprint(wall: Wall, item: PlacedItem, layout: Layout): F
   }
 }
 
+export function islandRotation(island: Island): IslandRotation {
+  const rotation = island.rotationDeg
+  return rotation === 90 || rotation === 180 || rotation === 270 ? rotation : 0
+}
+
+export function islandPlanBox(island: Island): { x: number; y: number; w: number; h: number; rotationDeg: IslandRotation } {
+  const rotationDeg = islandRotation(island)
+  const vertical = rotationDeg === 90 || rotationDeg === 270
+  return {
+    x: island.xIn,
+    y: island.yIn,
+    w: vertical ? island.depthIn : island.widthIn,
+    h: vertical ? island.widthIn : island.depthIn,
+    rotationDeg,
+  }
+}
+
+export function islandItemPlanRect(
+  island: Island,
+  offsetIn: number,
+  widthIn: number,
+  itemDepthIn: number,
+): { x: number; y: number; w: number; h: number } {
+  const box = islandPlanBox(island)
+  const depth = Math.min(itemDepthIn, island.depthIn)
+  if (box.rotationDeg === 90) {
+    return { x: box.x, y: box.y + offsetIn, w: depth, h: widthIn }
+  }
+  if (box.rotationDeg === 180) {
+    return { x: box.x + offsetIn, y: box.y, w: widthIn, h: depth }
+  }
+  if (box.rotationDeg === 270) {
+    return { x: box.x + box.w - depth, y: box.y + offsetIn, w: depth, h: widthIn }
+  }
+  return { x: box.x + offsetIn, y: box.y + box.h - depth, w: widthIn, h: depth }
+}
+
+export function islandOrientationLabel(island: Island): string {
+  const rotation = islandRotation(island)
+  if (rotation === 90) return 'Vertical · seating right (90°)'
+  if (rotation === 180) return 'Horizontal · seating bottom (180°)'
+  if (rotation === 270) return 'Vertical · seating left (270°)'
+  return 'Horizontal · seating top (0°)'
+}
+
 export function islandAsWall(island: Island): Wall {
+  const box = islandPlanBox(island)
+  const pose =
+    box.rotationDeg === 90
+      ? { originX: box.x, originY: box.y, dirX: 0, dirY: 1, inwardX: 1, inwardY: 0 }
+      : box.rotationDeg === 180
+        ? { originX: box.x, originY: box.y, dirX: 1, dirY: 0, inwardX: 0, inwardY: 1 }
+        : box.rotationDeg === 270
+          ? { originX: box.x + box.w, originY: box.y, dirX: 0, dirY: 1, inwardX: -1, inwardY: 0 }
+          : { originX: box.x, originY: box.y + box.h, dirX: 1, dirY: 0, inwardX: 0, inwardY: -1 }
   return {
     id: 'island',
     name: island.name,
     lengthIn: island.widthIn,
     role: 'free',
-    originX: island.xIn,
-    originY: island.yIn,
-    dirX: 1,
-    dirY: 0,
-    inwardX: 0,
-    inwardY: 1,
+    ...pose,
     items: island.items,
     openings: [],
   }
@@ -284,12 +334,23 @@ export function planBounds(layout: Layout): PlanRect {
     const b = wallEndPoint(wall, 'end')
     push(a.x, a.y)
     push(b.x, b.y)
+    const label = wallPoint(wall, wall.lengthIn / 2, -22)
+    push(label.x, label.y)
+    push(label.x + wall.dirX * 22, label.y + wall.dirY * 22)
+    push(label.x - wall.dirX * 22, label.y - wall.dirY * 22)
     push(a.x + wall.inwardX * 30, a.y + wall.inwardY * 30)
     push(b.x + wall.inwardX * 30, b.y + wall.inwardY * 30)
+    for (const item of wall.items) {
+      const sku = getSku(item.sku)
+      const footprint = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, sku?.placement === 'upper')
+      if (!footprint) continue
+      for (const point of footprint.points) push(point.x, point.y)
+    }
   }
   if (layout.island?.enabled) {
-    push(layout.island.xIn, layout.island.yIn)
-    push(layout.island.xIn + layout.island.widthIn, layout.island.yIn + layout.island.depthIn)
+    const box = islandPlanBox(layout.island)
+    push(box.x, box.y)
+    push(box.x + box.w, box.y + box.h)
   }
   if (xs.length === 0) return { x: 0, y: 0, w: 120, h: 96 }
   const minX = Math.min(...xs) - 36
@@ -299,9 +360,71 @@ export function planBounds(layout: Layout): PlanRect {
   return { x: minX, y: minY, w: Math.max(48, maxX - minX), h: Math.max(48, maxY - minY) }
 }
 
-function wallBaseDepth(wall: Wall): number {
-  const depths = wall.items.filter((i) => itemOccupiesRun(i, 'lower')).map((i) => i.depthIn || 24)
-  return depths.length ? Math.max(...depths) : 24
+function wallSpan(wall: Wall): { start: number; end: number } {
+  const start = Math.abs(wall.dirX) > 0.5 ? wall.originX : wall.originY
+  const end = start + (Math.abs(wall.dirX) > 0.5 ? wall.dirX : wall.dirY) * wall.lengthIn
+  return { start: Math.min(start, end), end: Math.max(start, end) }
+}
+
+function walkSampleAlong(a: Wall, b: Wall, layout: Layout): number {
+  const horizontal = Math.abs(a.dirX) > 0.5
+  const aSpan = wallSpan(a)
+  const bSpan = wallSpan(b)
+  const start = Math.max(aSpan.start, bSpan.start)
+  const end = Math.min(aSpan.end, bSpan.end)
+  let absolute = start <= end
+    ? (start + end) / 2
+    : horizontal
+      ? a.originX + a.dirX * (a.lengthIn / 2)
+      : a.originY + a.dirY * (a.lengthIn / 2)
+  if (layout.island?.enabled && start <= end) {
+    const box = islandPlanBox(layout.island)
+    const islandStart = horizontal ? box.x : box.y
+    const islandEnd = horizontal ? box.x + box.w : box.y + box.h
+    const gaps = [
+      { start, end: Math.min(end, islandStart) },
+      { start: Math.max(start, islandEnd), end },
+    ].filter((gap) => gap.end - gap.start >= 6)
+    gaps.sort((left, right) => right.end - right.start - (left.end - left.start))
+    if (gaps[0]) absolute = (gaps[0].start + gaps[0].end) / 2
+    const inset = 28
+    if (absolute < start + inset && gaps[0] && gaps[0].end - gaps[0].start >= 8) {
+      absolute = Math.min(gaps[0].end - 2, start + inset)
+    }
+    if (absolute > end - inset && gaps[0] && gaps[0].end - gaps[0].start >= 8) {
+      absolute = Math.max(gaps[0].start + 2, end - inset)
+    }
+  }
+  return horizontal ? (absolute - a.originX) * (a.dirX || 1) : (absolute - a.originY) * (a.dirY || 1)
+}
+
+function sampleOnWall(wall: Wall, source: Wall, sourceOffset: number): number {
+  const absolute = Math.abs(source.dirX) > 0.5
+    ? source.originX + source.dirX * sourceOffset
+    : source.originY + source.dirY * sourceOffset
+  const offset = Math.abs(wall.dirX) > 0.5
+    ? (absolute - wall.originX) * (wall.dirX || 1)
+    : (absolute - wall.originY) * (wall.dirY || 1)
+  return Math.min(wall.lengthIn, Math.max(0, offset))
+}
+
+const ALCOVE_FIXTURE_SKUS = new Set(['TUB30', 'TUB60', 'SHOWER36', 'SHOWER60'])
+
+function wallBaseDepth(wall: Wall, layout: Layout): number {
+  const bath = layout.preset === 'bath-vanity'
+  const depths = wall.items
+    .filter((item) => itemOccupiesRun(item, 'lower'))
+    .filter((item) => !bath || !ALCOVE_FIXTURE_SKUS.has(item.sku))
+    .map((item) => item.depthIn || (bath ? 0 : 24))
+  if (depths.length) return Math.max(...depths)
+  return bath ? 0 : 24
+}
+
+function walkwayStatus(layout: Layout, clearanceIn: number): Walkway['status'] {
+  if (layout.preset === 'bath-vanity') {
+    return clearanceIn < 21 ? 'tight' : clearanceIn < 24 ? 'standard-tight' : 'ok'
+  }
+  return clearanceIn < 36 ? 'tight' : clearanceIn < 42 ? 'standard-tight' : 'ok'
 }
 
 function rangesOverlap(a0: number, a1: number, b0: number, b1: number): boolean {
@@ -321,10 +444,10 @@ export function computeWalkways(layout: Layout): Walkway[] {
       const a0 = wallEndPoint(a, 'start')
       const b0 = wallEndPoint(b, 'start')
       const separation = Math.abs((b0.x - a0.x) * a.inwardX + (b0.y - a0.y) * a.inwardY)
-      const clearance = snapInches(separation - wallBaseDepth(a) - wallBaseDepth(b))
-      const midOff = a.lengthIn / 2
-      const pA = wallPoint(a, midOff, wallBaseDepth(a))
-      const pB = wallPoint(b, Math.min(b.lengthIn / 2, b.lengthIn), wallBaseDepth(b))
+      const clearance = snapInches(separation - wallBaseDepth(a, layout) - wallBaseDepth(b, layout))
+      const sample = walkSampleAlong(a, b, layout)
+      const pA = wallPoint(a, sample, wallBaseDepth(a, layout))
+      const pB = wallPoint(b, sampleOnWall(b, a, sample), wallBaseDepth(b, layout))
       walks.push({
         id: `walk-${a.id}-${b.id}`,
         label: `${a.name} ↔ ${b.name}`,
@@ -333,7 +456,7 @@ export function computeWalkways(layout: Layout): Walkway[] {
         y1: pA.y,
         x2: pB.x,
         y2: pB.y,
-        status: clearance < 36 ? 'tight' : clearance < 42 ? 'standard-tight' : 'ok',
+        status: walkwayStatus(layout, clearance),
       })
     }
   }
@@ -341,7 +464,7 @@ export function computeWalkways(layout: Layout): Walkway[] {
   if (layout.island?.enabled) {
     const island = layout.island
     for (const wall of walls) {
-      const depth = wallBaseDepth(wall)
+      const depth = wallBaseDepth(wall, layout)
       const faceStart = wallPoint(wall, 0, depth)
       const faceEnd = wallPoint(wall, wall.lengthIn, depth)
       const islandNear = nearestIslandClearance(island, faceStart, faceEnd, wall)
@@ -354,7 +477,7 @@ export function computeWalkways(layout: Layout): Walkway[] {
         y1: islandNear.y1,
         x2: islandNear.x2,
         y2: islandNear.y2,
-        status: islandNear.clearanceIn < 36 ? 'tight' : islandNear.clearanceIn < 42 ? 'standard-tight' : 'ok',
+        status: walkwayStatus(layout, islandNear.clearanceIn),
       })
     }
   }
@@ -367,25 +490,26 @@ function nearestIslandClearance(
   faceEnd: { x: number; y: number },
   wall: Wall,
 ): { clearanceIn: number; x1: number; y1: number; x2: number; y2: number } | null {
+  const box = islandPlanBox(island)
   const horiz = Math.abs(wall.dirX) > 0.5
   if (horiz) {
     const wallY = faceStart.y
-    const islandTop = island.yIn
-    const islandBot = island.yIn + island.depthIn
-    const overlap = rangesOverlap(Math.min(faceStart.x, faceEnd.x), Math.max(faceStart.x, faceEnd.x), island.xIn, island.xIn + island.widthIn)
+    const islandTop = box.y
+    const islandBot = box.y + box.h
+    const overlap = rangesOverlap(Math.min(faceStart.x, faceEnd.x), Math.max(faceStart.x, faceEnd.x), box.x, box.x + box.w)
     if (!overlap) return null
     const clearance = wall.inwardY > 0 ? snapInches(islandTop - wallY) : snapInches(wallY - islandBot)
-    const x = island.xIn + island.widthIn / 2
+    const x = box.x + box.w / 2
     const y2 = wall.inwardY > 0 ? islandTop : islandBot
     return { clearanceIn: clearance, x1: x, y1: wallY, x2: x, y2 }
   }
   const wallX = faceStart.x
-  const islandLeft = island.xIn
-  const islandRight = island.xIn + island.widthIn
-  const overlap = rangesOverlap(Math.min(faceStart.y, faceEnd.y), Math.max(faceStart.y, faceEnd.y), island.yIn, island.yIn + island.depthIn)
+  const islandLeft = box.x
+  const islandRight = box.x + box.w
+  const overlap = rangesOverlap(Math.min(faceStart.y, faceEnd.y), Math.max(faceStart.y, faceEnd.y), box.y, box.y + box.h)
   if (!overlap) return null
   const clearance = wall.inwardX > 0 ? snapInches(islandLeft - wallX) : snapInches(wallX - islandRight)
-  const y = island.yIn + island.depthIn / 2
+  const y = box.y + box.h / 2
   const x2 = wall.inwardX > 0 ? islandLeft : islandRight
   return { clearanceIn: clearance, x1: wallX, y1: y, x2, y2: y }
 }
