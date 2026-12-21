@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { ElevationView } from './components/ElevationView'
 import { InchField } from './components/InchField'
 import { PlanView } from './components/PlanView'
-import { applianceBom, bathFixtureBom, bomToCsv, bomToTsv, buildBom, highlandOrderBom } from './lib/bom'
+import { applianceBom, bathFixtureBom, bomToTsv, buildBom, buildProjectBom, highlandOrderBom, orderListCsv, projectBomToTsv } from './lib/bom'
 import { skuDimsLabel } from './lib/catalog'
 import { collectWarnings } from './lib/collisions'
 import { fillerCapNotice, STANDARD_FILLER_SKUS } from './lib/fillers'
@@ -34,27 +34,49 @@ import {
   switchUpperHeight,
   updateOpening,
 } from './lib/layout'
+import {
+  activeRoom,
+  addRoomToProject,
+  ADD_ROOM_KINDS,
+  createProject,
+  defaultRoomName,
+  MAX_PROJECT_ROOMS,
+  migrateLayoutToProject,
+  removeRoomFromProject,
+  renameProject,
+  renameRoomInProject,
+  replaceActiveRoomLayout,
+  roomCabinetCount,
+  roomHasUpperItems,
+  setActiveRoom,
+  setRoomFinish,
+  uniqueRoomName,
+  updateActiveRoom,
+  type AddRoomKind,
+} from './lib/project'
 import { createLayoutFromPreset, renameWall, rotateIsland, setIslandPosition, setIslandSize, setWallLength } from './lib/rooms'
 import { createSampleLShape } from './lib/sample'
-import { buildShareUrl, decodeLayoutFromUrlOrToken } from './lib/shareLink'
+import { buildProjectShareUrl, decodeProjectFromUrlOrToken } from './lib/shareLink'
 import {
-  autosaveLayout,
+  autosaveProject,
   clearPreLinkBackup,
   downloadText,
-  exportLayoutJson,
-  importLayoutJson,
+  exportProjectJson,
+  importProjectJson,
   layoutHasWork,
   listSavedLayouts,
-  loadActiveLayout,
-  loadLayout,
-  loadPreLinkBackup,
-  rememberPreLinkBackup,
-  saveLayout,
+  loadActiveProject,
+  loadPreLinkBackupProject,
+  loadProject,
+  projectHasWork,
+  rememberPreLinkBackupProject,
+  saveProject,
 } from './lib/storage'
 import { filterTrayItems, type TrayTab } from './lib/tray'
 import {
   DOOR_STYLES,
   type Finish,
+  type HouseProject,
   type Layout,
   type RunKind,
   type Selection,
@@ -68,6 +90,7 @@ type PendingReset =
   | { kind: 'shape'; shape: ShapeId; roomKind: RoomKind }
   | { kind: 'fresh' }
   | { kind: 'sample'; step: Step }
+  | { kind: 'delete-room' }
 
 type DragState =
   | { kind: 'item'; wallId: string; itemId: string; widthIn: number }
@@ -107,8 +130,16 @@ const BATH_STEP2_TOOLS = [
   { id: 'SHOWER60', label: 'Shower 60"' },
 ] as const
 
-function freshLayout(): Layout {
-  return createLayoutFromPreset('single-wall', 'New kitchen')
+function freshProject(): HouseProject {
+  return createProject('New House Project')
+}
+
+function roomKindOf(layout: Layout): RoomKind {
+  return layout.preset === 'bath-vanity' ? 'bath' : 'kitchen'
+}
+
+function trayFor(layout: Layout): TrayTab {
+  return layout.preset === 'bath-vanity' ? 'Vanity' : 'Base'
 }
 
 function shapeOf(layout: Layout): ShapeId {
@@ -120,26 +151,27 @@ function shapeOf(layout: Layout): ShapeId {
 }
 
 interface LinkBoot {
-  layout: Layout
+  project: HouseProject
   step: Step
   roomKind: RoomKind
   wallId: string
   trayTab: TrayTab
   linkBanner: string | null
   linkError: string | null
-  previousLayout: Layout | null
+  previousProject: HouseProject | null
 }
 
-function bootFromStorage(layout: Layout, extras: Partial<LinkBoot> = {}): LinkBoot {
+function bootFromStorage(project: HouseProject, extras: Partial<LinkBoot> = {}): LinkBoot {
+  const layout = activeRoom(project)
   return {
-    layout,
+    project,
     step: 1,
-    roomKind: layout.preset === 'bath-vanity' ? 'bath' : 'kitchen',
+    roomKind: roomKindOf(layout),
     wallId: layout.walls[0]?.id ?? '',
-    trayTab: layout.preset === 'bath-vanity' ? 'Vanity' : 'Base',
+    trayTab: trayFor(layout),
     linkBanner: null,
     linkError: null,
-    previousLayout: null,
+    previousProject: null,
     ...extras,
   }
 }
@@ -151,26 +183,26 @@ function clearLayoutHash(): void {
 }
 
 function bootFromHash(): LinkBoot {
-  const local = loadActiveLayout() ?? freshLayout()
-  const backup = loadPreLinkBackup()
+  const local = loadActiveProject() ?? freshProject()
+  const backup = loadPreLinkBackupProject()
   if (typeof window === 'undefined' || !window.location.hash.includes('layout=')) {
     if (backup) {
       return bootFromStorage(local, {
         step: 3,
         linkBanner: local.name,
-        previousLayout: backup,
+        previousProject: backup,
       })
     }
     return bootFromStorage(local)
   }
-  const decoded = decodeLayoutFromUrlOrToken(window.location.href)
-  if (!decoded.ok) return bootFromStorage(local, { linkError: decoded.error.message, previousLayout: backup })
-  const previous = rememberPreLinkBackup(local) ?? backup
-  autosaveLayout(decoded.layout)
-  return bootFromStorage(decoded.layout, {
+  const decoded = decodeProjectFromUrlOrToken(window.location.href)
+  if (!decoded.ok) return bootFromStorage(local, { linkError: decoded.error.message, previousProject: backup })
+  const previous = rememberPreLinkBackupProject(local) ?? backup
+  autosaveProject(decoded.project)
+  return bootFromStorage(decoded.project, {
     step: 3,
-    linkBanner: decoded.layout.name,
-    previousLayout: previous,
+    linkBanner: decoded.project.name,
+    previousProject: previous,
   })
 }
 
@@ -192,7 +224,11 @@ function hitSvg(svg: SVGSVGElement | null, clientX: number, clientY: number): bo
 
 export default function App() {
   const [boot] = useState(bootFromHash)
-  const [layout, setLayout] = useState<Layout>(boot.layout)
+  const [project, setProject] = useState<HouseProject>(boot.project)
+  const layout = activeRoom(project)
+  const setLayout = (value: Layout | ((prev: Layout) => Layout)) => {
+    setProject((prev) => updateActiveRoom(prev, typeof value === 'function' ? value(activeRoom(prev)) : value))
+  }
   const [step, setStep] = useState<Step>(boot.step)
   const [roomKind, setRoomKind] = useState<RoomKind>(boot.roomKind)
   const [wallId, setWallId] = useState(boot.wallId)
@@ -202,14 +238,20 @@ export default function App() {
   const [widthFilter, setWidthFilter] = useState('')
   const [allWallHeights, setAllWallHeights] = useState(false)
   const [pendingReset, setPendingReset] = useState<PendingReset | null>(null)
-  const [undoLayout, setUndoLayout] = useState<Layout | null>(null)
+  const [undoProject, setUndoProject] = useState<HouseProject | null>(null)
   const [customFill, setCustomFill] = useState('1.5')
   const [saved, setSaved] = useState(listSavedLayouts())
   const [importError, setImportError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [linkBanner, setLinkBanner] = useState<string | null>(boot.linkBanner)
   const [linkError, setLinkError] = useState<string | null>(boot.linkError)
-  const [previousLayout, setPreviousLayout] = useState<Layout | null>(boot.previousLayout)
+  const [copyError, setCopyError] = useState<string | null>(null)
+  const [previousProject, setPreviousProject] = useState<HouseProject | null>(boot.previousProject)
+  const [addRoomOpen, setAddRoomOpen] = useState(false)
+  const [addRoomKind, setAddRoomKind] = useState<AddRoomKind>('laundry')
+  const [addRoomName, setAddRoomName] = useState('Laundry Room')
+  const [addRoomFinish, setAddRoomFinish] = useState<Finish>(boot.project.defaultFinish)
+  const [orderScope, setOrderScope] = useState<'house' | 'room'>('house')
   const [copiedLink, setCopiedLink] = useState(false)
   const [viewEpoch, setViewEpoch] = useState(0)
   const [shareFallback, setShareFallback] = useState<string | null>(null)
@@ -219,6 +261,7 @@ export default function App() {
   const planLowerSvgRef = useRef<SVGSVGElement>(null)
   const planUpperSvgRef = useRef<SVGSVGElement>(null)
   const elevRef = useRef<SVGSVGElement>(null)
+  const projectRef = useRef(project)
   const layoutRef = useRef(layout)
   const wallIdRef = useRef(wallId)
   const dragRef = useRef<DragState | null>(null)
@@ -230,9 +273,10 @@ export default function App() {
   const dragSnapshotRef = useRef<{ kind: 'item' | 'opening'; wallId: string; id: string; offsetIn: number } | null>(null)
 
   useEffect(() => {
+    projectRef.current = project
     layoutRef.current = layout
     wallIdRef.current = wallId
-  }, [layout, wallId])
+  }, [project, layout, wallId])
 
   const islandSelected = wallId === 'island' && Boolean(layout.island?.enabled)
   const wall = islandSelected ? undefined : layout.walls.find((w) => w.id === wallId) ?? layout.walls[0]
@@ -243,6 +287,8 @@ export default function App() {
   const blocking = warnings.filter((w) => w.severity !== 'info')
   const bom = useMemo(() => buildBom(layout), [layout])
   const orderBom = useMemo(() => highlandOrderBom(bom), [bom])
+  const projectBom = useMemo(() => buildProjectBom(project), [project])
+  const showHouseOrder = project.rooms.length > 1 && orderScope === 'house'
   const applianceRows = useMemo(() => applianceBom(bom), [bom])
   const fixtureRows = useMemo(() => bathFixtureBom(bom), [bom])
   const lowerMath = activeWall ? runMath(layout, activeWall, 'lower') : null
@@ -259,55 +305,75 @@ export default function App() {
   )
 
   useEffect(() => {
-    autosaveLayout(layout)
-  }, [layout])
+    autosaveProject(project)
+  }, [project])
 
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [step])
 
+  useEffect(() => {
+    document.querySelector('.room-tabs button.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' })
+  }, [layout.id])
+
   const patch = (next: Layout) => {
-    setUndoLayout(null)
-    setPreviousLayout(null)
+    setUndoProject(null)
+    setPreviousProject(null)
     clearPreLinkBackup()
     setLayout(next)
   }
 
-  const loadLayoutIntoUi = (next: Layout, nextStep: Step = step, rememberUndo = false) => {
-    setViewEpoch((epoch) => epoch + 1)
-    setUndoLayout(rememberUndo ? layout : null)
-    setLayout(next)
+  const showRoom = (next: Layout) => {
     setWallId(next.walls[0]?.id ?? '')
     setSelected(null)
-    setRoomKind(next.preset === 'bath-vanity' ? 'bath' : 'kitchen')
-    setTrayTab(next.preset === 'bath-vanity' ? 'Vanity' : 'Base')
+    setRoomKind(roomKindOf(next))
+    setTrayTab(trayFor(next))
+    setViewEpoch((epoch) => epoch + 1)
+  }
+
+  const loadProjectIntoUi = (next: HouseProject, nextStep: Step = step, rememberUndo = false) => {
+    const room = activeRoom(next)
+    setViewEpoch((epoch) => epoch + 1)
+    setUndoProject(rememberUndo ? project : null)
+    setProject(next)
+    showRoom(room)
     setStep(nextStep)
     setMenuOpen(false)
     setPendingReset(null)
     setLinkBanner(null)
-    setPreviousLayout(null)
+    setPreviousProject(null)
     setLinkError(null)
+    setAddRoomOpen(false)
     clearPreLinkBackup()
+  }
+
+  const loadLayoutIntoUi = (next: Layout, nextStep: Step = step, rememberUndo = false) => {
+    loadProjectIntoUi(migrateLayoutToProject(next), nextStep, rememberUndo)
+  }
+
+  const replaceActiveRoomInUi = (next: Layout, nextStep: Step = step, rememberUndo = false) => {
+    loadProjectIntoUi(replaceActiveRoomLayout(project, next), nextStep, rememberUndo)
   }
 
   const dismissLinkBanner = () => {
     setLinkBanner(null)
-    setPreviousLayout(null)
+    setPreviousProject(null)
     setLinkError(null)
     clearPreLinkBackup()
   }
 
   const restorePreviousLayout = () => {
-    if (!previousLayout) return
-    loadLayoutIntoUi(previousLayout, 3)
+    if (!previousProject) return
+    loadProjectIntoUi(previousProject, 3)
   }
 
   const copyShareLink = async () => {
     let url = ''
+    setCopyError(null)
     try {
-      url = buildShareUrl(layout, `${window.location.origin}${window.location.pathname}`)
+      url = buildProjectShareUrl(project, `${window.location.origin}${window.location.pathname}`)
     } catch {
-      setLinkError('Could not build a share link for this layout.')
+      setCopyError('Could not copy share link: Could not build a share link for this layout.')
       return
     }
     try {
@@ -328,26 +394,27 @@ export default function App() {
   useEffect(() => {
     const onHashChange = () => {
       if (!window.location.hash.includes('layout=')) return
-      const decoded = decodeLayoutFromUrlOrToken(window.location.href)
+      const decoded = decodeProjectFromUrlOrToken(window.location.href)
       if (!decoded.ok) {
         setLinkError(decoded.error.message)
         return
       }
-      const previous = rememberPreLinkBackup(layoutRef.current)
-      autosaveLayout(decoded.layout)
+      const previous = rememberPreLinkBackupProject(projectRef.current)
+      autosaveProject(decoded.project)
+      const room = activeRoom(decoded.project)
       setViewEpoch((epoch) => epoch + 1)
-      setUndoLayout(null)
-      setLayout(decoded.layout)
-      setWallId(decoded.layout.walls[0]?.id ?? '')
+      setUndoProject(null)
+      setProject(decoded.project)
+      setWallId(room.walls[0]?.id ?? '')
       setSelected(null)
-      setRoomKind(decoded.layout.preset === 'bath-vanity' ? 'bath' : 'kitchen')
-      setTrayTab(decoded.layout.preset === 'bath-vanity' ? 'Vanity' : 'Base')
+      setRoomKind(roomKindOf(room))
+      setTrayTab(trayFor(room))
       setStep(3)
       setMenuOpen(false)
       setPendingReset(null)
       setLinkError(null)
-      setLinkBanner(decoded.layout.name)
-      setPreviousLayout(previous)
+      setLinkBanner(decoded.project.name)
+      setPreviousProject(previous)
       clearLayoutHash()
     }
     window.addEventListener('hashchange', onHashChange)
@@ -383,21 +450,21 @@ export default function App() {
       setPendingReset({ kind: 'shape', shape, roomKind: kind })
       return
     }
-    loadLayoutIntoUi(next, 1, false)
+    replaceActiveRoomInUi(next, 1, false)
   }
 
   const requestFresh = () => {
     setMenuOpen(false)
-    if (layoutHasWork(layout)) {
+    if (projectHasWork(project)) {
       setPendingReset({ kind: 'fresh' })
       return
     }
-    loadLayoutIntoUi(freshLayout(), 1, false)
+    loadProjectIntoUi(freshProject(), 1, false)
   }
 
   const requestSample = (nextStep: Step) => {
     setMenuOpen(false)
-    if (layoutHasWork(layout)) {
+    if (projectHasWork(project)) {
       setPendingReset({ kind: 'sample', step: nextStep })
       return
     }
@@ -408,20 +475,66 @@ export default function App() {
     if (!pendingReset) return
     if (pendingReset.kind === 'shape') {
       const next = buildShapeLayout(pendingReset.shape, pendingReset.roomKind, layout)
-      if (next) loadLayoutIntoUi(next, 1, layoutHasWork(layout))
+      if (next) replaceActiveRoomInUi(next, 1, projectHasWork(project))
       return
     }
     if (pendingReset.kind === 'fresh') {
-      loadLayoutIntoUi(freshLayout(), 1, layoutHasWork(layout))
+      loadProjectIntoUi(freshProject(), 1, projectHasWork(project))
       return
     }
-    loadLayoutIntoUi(createSampleLShape(), pendingReset.step, layoutHasWork(layout))
+    if (pendingReset.kind === 'delete-room') {
+      const next = removeRoomFromProject(project, layout.id)
+      setPendingReset(null)
+      setProject(next)
+      showRoom(activeRoom(next))
+      return
+    }
+    loadLayoutIntoUi(createSampleLShape(), pendingReset.step, projectHasWork(project))
   }
 
   const undoRoomChange = () => {
-    if (!undoLayout) return
-    loadLayoutIntoUi(undoLayout, 1)
-    setUndoLayout(null)
+    if (!undoProject) return
+    setProject(undoProject)
+    showRoom(activeRoom(undoProject))
+    setUndoProject(null)
+    setStep(1)
+  }
+
+  const switchRoom = (roomId: string) => {
+    const next = setActiveRoom(project, roomId)
+    setProject(next)
+    showRoom(activeRoom(next))
+    setAddRoomOpen(false)
+  }
+
+  const atRoomCap = project.rooms.length >= MAX_PROJECT_ROOMS
+
+  const openAddRoom = () => {
+    if (atRoomCap) return
+    const kind: AddRoomKind = 'laundry'
+    setAddRoomKind(kind)
+    setAddRoomName(uniqueRoomName(project, defaultRoomName(kind)))
+    setAddRoomFinish(project.defaultFinish)
+    setAddRoomOpen(true)
+  }
+
+  const confirmAddRoom = () => {
+    const next = addRoomToProject(project, addRoomKind, addRoomName, addRoomFinish)
+    setProject(next)
+    showRoom(activeRoom(next))
+    setAddRoomOpen(false)
+    setStep(1)
+  }
+
+  const requestDeleteRoom = () => {
+    if (project.rooms.length <= 1) return
+    if (layoutHasWork(layout)) {
+      setPendingReset({ kind: 'delete-room' })
+      return
+    }
+    const next = removeRoomFromProject(project, layout.id)
+    setProject(next)
+    showRoom(activeRoom(next))
   }
 
   const hostWall = (current: Layout, id: string) => {
@@ -462,7 +575,7 @@ export default function App() {
   }
 
     const applyDragOffset = (drag: DragState, offset: number) => {
-    setUndoLayout(null)
+    setUndoProject(null)
     setLayout((prev) => {
       if (drag.kind === 'item') return setItemOffset(prev, drag.wallId, drag.itemId, offset)
       if (drag.kind === 'opening') return updateOpening(prev, drag.wallId, drag.openingId, { offsetIn: offset })
@@ -513,7 +626,7 @@ export default function App() {
       if (drag.kind === 'tray') {
         if (dragMovedRef.current && offset != null) {
           skipClickRef.current = true
-          setUndoLayout(null)
+          setUndoProject(null)
           setLayout((prev) => {
             if (wallIdRef.current === 'island') return placeSkuOnIsland(prev, drag.sku, offset)
             const id = hostWall(prev, wallIdRef.current)?.id
@@ -656,13 +769,13 @@ export default function App() {
           </button>
           {menuOpen && (
             <div className="menu" role="menu">
-              <button type="button" onClick={() => { saveLayout(layout); setSaved(listSavedLayouts()); setMenuOpen(false) }}>Save</button>
-              <button type="button" onClick={() => downloadText(`${layout.name || 'layout'}.json`, exportLayoutJson(layout))}>Export JSON</button>
+              <button type="button" onClick={() => { saveProject(project); setSaved(listSavedLayouts()); setMenuOpen(false) }}>Save</button>
+              <button type="button" onClick={() => downloadText(`${project.name || 'house'}.json`, exportProjectJson(project))}>Export JSON</button>
               <button type="button" onClick={() => fileRef.current?.click()}>Load JSON</button>
               <button type="button" onClick={() => requestSample(3)}>Load sample</button>
               <button type="button" onClick={() => requestFresh()}>Reset</button>
               {saved.map((row) => (
-                <button key={row.id} type="button" onClick={() => { const loaded = loadLayout(row.id); if (loaded) loadLayoutIntoUi(loaded) }}>{row.name}</button>
+                <button key={row.id} type="button" onClick={() => { const loaded = loadProject(row.id); if (loaded) loadProjectIntoUi(loaded) }}>{row.name}</button>
               ))}
             </div>
           )}
@@ -677,10 +790,10 @@ export default function App() {
               input.value = ''
               if (!file) return
               try {
-                loadLayoutIntoUi(importLayoutJson(await file.text()))
+                loadProjectIntoUi(importProjectJson(await file.text()))
                 setImportError('')
               } catch {
-                setImportError('Could not import that file. Use a Highland layout JSON export.')
+                setImportError('Could not import that file. Use a Highland layout or house project JSON export.')
               }
             }}
           />
@@ -694,11 +807,17 @@ export default function App() {
           <button type="button" onClick={dismissLinkBanner}>Dismiss</button>
         </div>
       )}
+      {copyError && (
+        <div className="link-banner error no-print" role="alert" data-testid="copy-error">
+          <p>{copyError}</p>
+          <button type="button" onClick={() => setCopyError(null)}>Dismiss</button>
+        </div>
+      )}
       {linkBanner && !linkError && (
         <div className="link-banner no-print" data-testid="link-banner">
           <p>Loaded layout from link: "{linkBanner}"</p>
           <div className="choice-row">
-            {previousLayout && (
+            {previousProject && (
               <button type="button" onClick={restorePreviousLayout}>Restore previous layout</button>
             )}
             <button type="button" onClick={dismissLinkBanner}>Dismiss</button>
@@ -714,14 +833,14 @@ export default function App() {
       )}
       {pendingReset && (
         <div className="confirm-banner no-print" role="alertdialog" aria-label="Confirm room change">
-          <p>This will clear placed cabinets, fillers, appliances, and openings.</p>
+          <p>{pendingReset.kind === 'delete-room' ? 'This room has placed cabinets, fillers, appliances, or openings. Delete it?' : 'This will clear placed cabinets, fillers, appliances, and openings.'}</p>
           <div className="choice-row">
-            <button type="button" onClick={() => { setPendingReset(null); setUndoLayout(null) }}>Keep current layout</button>
-            <button type="button" className="primary" onClick={confirmPendingReset}>Replace room</button>
+            <button type="button" onClick={() => { setPendingReset(null); setUndoProject(null) }}>Keep current layout</button>
+            <button type="button" className="primary" onClick={confirmPendingReset}>{pendingReset.kind === 'delete-room' ? 'Delete room' : 'Replace room'}</button>
           </div>
         </div>
       )}
-      {undoLayout && !pendingReset && (
+      {undoProject && !pendingReset && (
         <div className="undo-banner no-print">
           <span>Room changed.</span>
           <button type="button" onClick={undoRoomChange}>Undo</button>
@@ -737,15 +856,70 @@ export default function App() {
         ))}
       </nav>
 
+      <div className="room-tabs-bar no-print">
+        <div className="room-tabs" data-testid="room-tabs">
+          {project.rooms.map((room) => (
+            <button
+              key={room.id}
+              type="button"
+              className={room.id === layout.id ? 'active' : ''}
+              onClick={() => switchRoom(room.id)}
+            >
+              {room.name}
+              {room.finish !== project.defaultFinish && <span className="room-tab-badge">{DOOR_STYLES.find((style) => style.finish === room.finish)?.code ?? room.finish}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="room-tabs-actions">
+          <button type="button" className="add-room-btn" data-testid="add-room" onClick={openAddRoom} disabled={atRoomCap}>+ Add room</button>
+          {atRoomCap && <span className="room-cap-hint" data-testid="room-cap-hint">Max 12 rooms per project</span>}
+        </div>
+      </div>
+      {addRoomOpen && (
+        <div className="panel add-room-panel no-print" data-testid="add-room-panel">
+          <h2>Add room</h2>
+          <div className="choice-row">
+            {ADD_ROOM_KINDS.map((kind) => (
+              <button
+                key={kind.id}
+                type="button"
+                className={addRoomKind === kind.id ? 'active' : ''}
+                onClick={() => {
+                  setAddRoomKind(kind.id)
+                  setAddRoomName(uniqueRoomName(project, defaultRoomName(kind.id)))
+                }}
+              >
+                {kind.label}
+              </button>
+            ))}
+          </div>
+          <div className="room-grid">
+            <label className="field"><span>Room name</span><input value={addRoomName} maxLength={120} onChange={(e) => setAddRoomName(e.target.value)} /></label>
+            <label className="field">
+              <span>Finish</span>
+              <select value={addRoomFinish} onChange={(e) => setAddRoomFinish(e.target.value as Finish)}>
+                {DOOR_STYLES.map((style) => <option key={style.code} value={style.finish}>{style.code} · {style.finish}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="choice-row">
+            <button type="button" className="primary" onClick={confirmAddRoom}>Add room</button>
+            <button type="button" onClick={() => setAddRoomOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
       {step === 1 && (
         <section className="panel step-panel" data-testid="step-1">
           <h2>Room & Walls</h2>
           <p className="lead">Choose the room, set wall lengths, then continue to openings and cabinets.</p>
+          {(layout.preset === 'bath-vanity' || layout.preset === 'single-wall' || layout.preset === 'l-shape' || layout.preset === 'u-shape' || layout.preset === 'galley' || layout.preset === 'kitchen-island' || layout.preset === 'custom') && (
           <div className="choice-row">
             <button type="button" className={roomKind === 'kitchen' ? 'active' : ''} onClick={() => applyShape(layout.preset === 'bath-vanity' ? 'l-shape' : shapeOf(layout), 'kitchen')}>Kitchen</button>
             <button type="button" className={roomKind === 'bath' ? 'active' : ''} onClick={() => applyShape('single-wall', 'bath')}>Bath Vanity</button>
           </div>
-          {roomKind === 'kitchen' && (
+          )}
+          {roomKind === 'kitchen' && layout.preset !== 'laundry' && layout.preset !== 'hallway' && layout.preset !== 'bar-area' && (
             <div className="shape-grid">
               {SHAPES.map((shape) => (
                 <button key={shape.id} type="button" className={`shape-card ${shapeOf(layout) === shape.id ? 'active' : ''}`} onClick={() => applyShape(shape.id)}>
@@ -775,10 +949,11 @@ export default function App() {
           </div>
           <div className="step1-fields">
           <div className="room-grid">
-            <label className="field"><span>Project name</span><input value={layout.name} onChange={(e) => patch({ ...layout, name: e.target.value })} /></label>
+            <label className="field"><span>House project</span><input value={project.name} maxLength={120} onChange={(e) => setProject(renameProject(project, e.target.value))} /></label>
+            <label className="field"><span>Room name</span><input value={layout.name} maxLength={120} onChange={(e) => setProject(renameRoomInProject(project, layout.id, e.target.value))} /></label>
             <label className="field">
               <span>Door style</span>
-              <select value={layout.finish} onChange={(e) => patch({ ...layout, finish: e.target.value as Finish })}>
+              <select value={layout.finish} onChange={(e) => setProject(setRoomFinish(project, layout.id, e.target.value as Finish))}>
                 {DOOR_STYLES.map((style) => <option key={style.code} value={style.finish}>{style.code} · {style.finish}</option>)}
               </select>
             </label>
@@ -792,11 +967,15 @@ export default function App() {
               </select>
             </label>
             <InchField label="Backsplash" value={layout.room.backsplashGapIn} onChange={(v) => patch({ ...layout, room: { ...layout.room, backsplashGapIn: v } })} />
+            <div className="field">
+              <span>Delete room</span>
+              <button type="button" disabled={project.rooms.length <= 1} onClick={requestDeleteRoom}>Delete this room</button>
+            </div>
           </div>
           <div className="room-grid">
             {layout.walls.map((w) => (
               <div key={w.id} className="wall-edit">
-                <label className="field"><span>Wall name</span><input value={w.name} onChange={(e) => patch(renameWall(layout, w.id, e.target.value))} /></label>
+                <label className="field"><span>Wall name</span><input value={w.name} maxLength={120} onChange={(e) => patch(renameWall(layout, w.id, e.target.value))} /></label>
                 <InchField label={`${w.name} length`} value={w.lengthIn} min={12} onChange={(v) => patch(setWallLength(layout, w.id, v))} />
               </div>
             ))}
@@ -1080,6 +1259,7 @@ export default function App() {
                 zoomable={false}
               />
             </div>
+            {roomHasUpperItems(layout) && (
             <div className="view-card">
               <PlanView
                 title="Top-Down · Uppers"
@@ -1092,25 +1272,50 @@ export default function App() {
                 zoomable={false}
               />
             </div>
+            )}
           </div>
           <div className="panel parts-panel" data-testid="parts-list">
             <div className="parts-head">
-              <h2>Ready-to-Order Highland SKU + Filler List</h2>
+              <h2>{showHouseOrder ? 'Whole-House Order List (All Rooms)' : 'Ready-to-Order Highland SKU + Filler List'}</h2>
               <div className="choice-row">
-                <button type="button" onClick={() => navigator.clipboard.writeText(bomToTsv(orderBom))}>Copy for Material Order</button>
-                <button type="button" onClick={() => downloadText(`${layout.name || 'highland'}-bom.csv`, bomToCsv(orderBom), 'text/csv')}>Download CSV</button>
-                <button type="button" onClick={() => downloadText(`${layout.name || 'highland'}-layout.json`, exportLayoutJson(layout))}>Download Layout JSON</button>
+                {project.rooms.length > 1 && (
+                  <>
+                    <button type="button" className={orderScope === 'house' ? 'active' : ''} onClick={() => setOrderScope('house')}>Whole House (Combined)</button>
+                    <button type="button" className={orderScope === 'room' ? 'active' : ''} onClick={() => setOrderScope('room')}>Current Room Only</button>
+                  </>
+                )}
+                <button type="button" onClick={() => navigator.clipboard.writeText(showHouseOrder ? projectBomToTsv(projectBom) : bomToTsv(orderBom))}>Copy for Material Order</button>
+                <button type="button" onClick={() => {
+                  const exported = orderListCsv(showHouseOrder ? 'house' : 'room', project, layout)
+                  downloadText(exported.filename, exported.csv, 'text/csv')
+                }}>Download CSV</button>
+                <button type="button" onClick={() => downloadText(`${project.name || 'highland'}-project.json`, exportProjectJson(project))}>Download Layout JSON</button>
               </div>
             </div>
-            <p className="muted">{layout.name} · {DOOR_STYLES.find((s) => s.finish === layout.finish)?.code} · {layout.finish}</p>
-            {layout.island?.enabled && (
+            {project.rooms.length > 1 && (
+              <ul className="room-summary" data-testid="room-summary">
+                {project.rooms.map((room) => (
+                  <li key={room.id}>{room.name} · {room.finish} · {roomCabinetCount(room)} {roomCabinetCount(room) === 1 ? 'cabinet' : 'cabinets'}</li>
+                ))}
+              </ul>
+            )}
+            <p className="muted">{showHouseOrder ? project.name : layout.name} · {DOOR_STYLES.find((s) => s.finish === (showHouseOrder ? project.defaultFinish : layout.finish))?.code} · {showHouseOrder ? project.defaultFinish : layout.finish}</p>
+            {!showHouseOrder && layout.island?.enabled && (
               <p className="muted">Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)} · {islandOrientationLabel(layout.island)}</p>
             )}
             <div className="table-wrap">
               <table>
-                <thead><tr><th>SKU</th><th>Qty</th><th>Category</th><th>Description</th><th>W × H × D</th><th>Notes</th></tr></thead>
+                <thead><tr>{showHouseOrder && <th>Finish</th>}<th>SKU</th><th>Qty</th><th>Category</th><th>Description</th><th>W × H × D</th>{showHouseOrder && <th>Rooms</th>}<th>Notes</th></tr></thead>
                 <tbody>
-                  {orderBom.map((row) => (
+                  {showHouseOrder ? projectBom.map((row) => (
+                    <tr key={`${row.finish}-${row.sku}-${row.notes.join()}`}>
+                      <td>{row.finish}</td>
+                      <td>{row.sku}</td><td>{row.qty}</td><td>{row.category}</td><td>{row.description}</td>
+                      <td>{row.widthIn ?? '—'} × {row.heightIn ?? '—'} × {row.depthIn ?? '—'}</td>
+                      <td>{row.roomBreakdown}</td>
+                      <td>{row.notes.join('; ')}</td>
+                    </tr>
+                  )) : orderBom.map((row) => (
                     <tr key={`${row.sku}-${row.notes.join()}`}>
                       <td>{row.sku}</td><td>{row.qty}</td><td>{row.category}</td><td>{row.description}</td>
                       <td>{row.widthIn ?? '—'} × {row.heightIn ?? '—'} × {row.depthIn ?? '—'}</td>
@@ -1142,40 +1347,47 @@ export default function App() {
       </footer>
 
       <section className="print-sheet">
-        <h1>{layout.name}</h1>
-        <p>{DOOR_STYLES.find((s) => s.finish === layout.finish)?.code} · {layout.finish} · Ceiling {formatInches(layout.room.ceilingHeightIn)} · Uppers {formatInches(layout.room.upperHeightIn)}</p>
-        <div className="print-card">
-        <h2>Top-Down · Base</h2>
-        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" />
-        </div>
-        <div className="print-card">
-        <h2>Top-Down · Uppers</h2>
-        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" />
-        </div>
-        {layout.walls.map((w) => (
-          <div key={w.id} className="print-card">
-            <h2>{w.name} Elevation</h2>
-            <ElevationView layout={layout} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} />
-            <p>
-              {w.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}
-              {w.openings.length > 0 ? ` · ${w.openings.map((op) => `${op.kind} ${formatInches(op.widthIn)} @ ${formatInches(op.offsetIn)}`).join(' · ')}` : ''}
-            </p>
+        <h1>{project.name}</h1>
+        <p>{project.rooms.length} room{project.rooms.length === 1 ? '' : 's'} · Default finish {project.defaultFinish}</p>
+        {project.rooms.map((room) => (
+          <div key={room.id} className="print-room">
+            <h2>{room.name}</h2>
+            <p>{DOOR_STYLES.find((s) => s.finish === room.finish)?.code} · {room.finish} · Ceiling {formatInches(room.room.ceilingHeightIn)} · Uppers {formatInches(room.room.upperHeightIn)}</p>
+            <div className="print-card">
+              <h2>Top-Down · Base</h2>
+              <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" />
+            </div>
+            {roomHasUpperItems(room) && (
+              <div className="print-card">
+                <h2>Top-Down · Uppers</h2>
+                <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" />
+              </div>
+            )}
+            {room.walls.map((w) => (
+              <div key={w.id} className="print-card">
+                <h2>{room.name} · {w.name} Elevation</h2>
+                <ElevationView layout={room} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} />
+                <p>
+                  {w.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}
+                  {w.openings.length > 0 ? ` · ${w.openings.map((op) => `${op.kind} ${formatInches(op.widthIn)} @ ${formatInches(op.offsetIn)}`).join(' · ')}` : ''}
+                </p>
+              </div>
+            ))}
+            {room.island?.enabled && (
+              <p>Island {formatInches(room.island.widthIn)} × {formatInches(room.island.depthIn)} · {islandOrientationLabel(room.island)}: {room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
+            )}
           </div>
         ))}
-        {layout.island?.enabled && (
-          <p>Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)} · {islandOrientationLabel(layout.island)}: {layout.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
-        )}
         <div className="print-card">
-        <h2>Parts & filler cut list</h2>
+        <h2>Whole-house parts & filler cut list</h2>
         <table>
-          <thead><tr><th>SKU</th><th>Qty</th><th>Notes</th></tr></thead>
+          <thead><tr><th>Finish</th><th>SKU</th><th>Qty</th><th>Rooms</th><th>Notes</th></tr></thead>
           <tbody>
-            {orderBom.map((row) => (
-              <tr key={`p-${row.sku}-${row.notes.join()}`}><td>{row.sku}</td><td>{row.qty}</td><td>{row.notes.join('; ') || row.description}</td></tr>
+            {projectBom.map((row) => (
+              <tr key={`p-${row.finish}-${row.sku}-${row.notes.join()}`}><td>{row.finish}</td><td>{row.sku}</td><td>{row.qty}</td><td>{row.roomBreakdown}</td><td>{row.notes.join('; ') || row.description}</td></tr>
             ))}
           </tbody>
         </table>
-        {applianceRows.length > 0 && <p>Appliances: {applianceRows.map((r) => `${r.sku} × ${r.qty}`).join(', ')}</p>}
         </div>
       </section>
     </div>
