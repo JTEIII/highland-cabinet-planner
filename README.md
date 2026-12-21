@@ -16,8 +16,24 @@ npm run dev
 npm test
 npm run typecheck
 npm run build
+npm run --silent darryl -- schema
 ```
 
 Production builds use `base: '/highland-cabinet-planner/'` for GitHub Pages.
+
+## Share links and Darryl CLI
+
+Layouts can travel as a compact `#layout=v1.<token>` URL. Opening that link loads the room on Step 3. The header **Copy share link** button copies the current page URL with the layout hash.
+
+Darryl can convert MagicPlan measurements and notes into layout JSON, then encode or decode links locally:
+
+```bash
+npm run --silent darryl -- schema
+npm run --silent darryl -- encode ./example-layout.json
+npm run --silent darryl -- encode ./example-layout.json --base-url https://jteiii.github.io/highland-cabinet-planner/
+npm run --silent darryl -- decode 'https://jteiii.github.io/highland-cabinet-planner/#layout=v1....' --out ./decoded-layout.json
+```
+
+`encode` checks walls, openings, appliances, every Highland SKU, and collision/clearance/bounds before printing a share URL. `decode` accepts a full URL, `#layout=...` hash, or raw token. `schema` prints a fictional example layout with the fields Darryl should write. No backend or API keys are required.
 
 Catalog data is public SKU dimensions only. No prices, customer names, or job addresses.

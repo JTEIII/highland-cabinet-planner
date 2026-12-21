@@ -52,6 +52,30 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   max-width: 100%;
 }
 .topbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.copy-link-btn { white-space: nowrap; }
+.copy-short { display: none; }
+.link-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  background: #eef6f1;
+  border: 1px solid #9dceb3;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.link-banner p { margin: 0; font-weight: 650; }
+.link-banner.error { background: #fdecea; border-color: #e3a8a2; }
+.share-fallback-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 .eyebrow { margin: 0; color: var(--muted); font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; }
 h1, h2, h3 { margin: 0 0 8px; }
 h1 { font-size: 1.45rem; }
@@ -235,6 +259,9 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
   .shape-icon { width: 42px; height: 26px; }
   .outline-card svg { max-height: 168px; }
   .topbar, .panel, .view-card, .mathbar, .stepper { padding: 8px; }
+  .copy-full { display: none; }
+  .copy-short { display: inline; }
+  .copy-link-btn { padding: 0.45rem 0.65rem; }
 }
 
 @media print {

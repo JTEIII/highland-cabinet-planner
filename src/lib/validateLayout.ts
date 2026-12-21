@@ -1,0 +1,306 @@
+import { APPLIANCE_CODES, CATALOG_SKU_COUNT, HIGHLAND_CATALOG, getSku } from './catalog'
+import { FINISHES, type Finish, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type UpperHeight, type Wall } from './types'
+
+export interface LayoutIssue {
+  code: 'INVALID_SCHEMA' | 'UNKNOWN_SKU' | 'INVALID_DIMENSIONS'
+  message: string
+  path?: string
+}
+
+export type ValidateLayoutResult =
+  | { ok: true; layout: Layout }
+  | { ok: false; issues: LayoutIssue[] }
+
+const PRESETS: ReadonlySet<string> = new Set([
+  'single-wall',
+  'l-shape',
+  'u-shape',
+  'galley',
+  'kitchen-island',
+  'bath-vanity',
+  'custom',
+])
+
+const WALL_ROLES: ReadonlySet<string> = new Set(['north', 'west', 'east', 'south', 'free'])
+const RUNS: ReadonlySet<string> = new Set(['lower', 'upper'])
+const HIGHLAND_CODES = new Set(HIGHLAND_CATALOG.map((item) => item.code))
+const APPLIANCE_SET = new Set<string>(APPLIANCE_CODES)
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function countPlacedItems(input: Record<string, unknown>): number {
+  let count = 0
+  if (Array.isArray(input.walls)) {
+    for (const wall of input.walls) {
+      if (isRecord(wall) && Array.isArray(wall.items)) count += wall.items.length
+    }
+  }
+  if (isRecord(input.island) && Array.isArray(input.island.items)) count += input.island.items.length
+  return count
+}
+
+function countOpenings(input: Record<string, unknown>): number {
+  let count = 0
+  if (Array.isArray(input.walls)) {
+    for (const wall of input.walls) {
+      if (isRecord(wall) && Array.isArray(wall.openings)) count += wall.openings.length
+    }
+  }
+  return count
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function issue(code: LayoutIssue['code'], message: string, path?: string): LayoutIssue {
+  return path ? { code, message, path } : { code, message }
+}
+
+function knownPlaceableSku(code: string): boolean {
+  if (HIGHLAND_CODES.has(code) || APPLIANCE_SET.has(code)) return true
+  if (code.startsWith('CUT-')) {
+    const stock = code.slice(4)
+    return HIGHLAND_CODES.has(stock)
+  }
+  return false
+}
+
+function checkSku(code: unknown, path: string, issues: LayoutIssue[]): code is string {
+  if (typeof code !== 'string' || !code) {
+    issues.push(issue('INVALID_SCHEMA', `Missing SKU at ${path}`, path))
+    return false
+  }
+  if (!knownPlaceableSku(code) || !getSku(code)) {
+    issues.push(issue('UNKNOWN_SKU', `Unknown SKU "${code}" is not in the Highland 205-SKU catalog or appliance list`, path))
+    return false
+  }
+  return true
+}
+
+function checkPositive(value: unknown, path: string, issues: LayoutIssue[], label: string): value is number {
+  if (!isFiniteNumber(value) || value <= 0) {
+    issues.push(issue('INVALID_DIMENSIONS', `${label} must be a positive number`, path))
+    return false
+  }
+  return true
+}
+
+function checkFinite(value: unknown, path: string, issues: LayoutIssue[], label: string): value is number {
+  if (!isFiniteNumber(value)) {
+    issues.push(issue('INVALID_DIMENSIONS', `${label} must be a finite number`, path))
+    return false
+  }
+  return true
+}
+
+function validateItem(raw: unknown, path: string, issues: LayoutIssue[]): PlacedItem | null {
+  if (!isRecord(raw)) {
+    issues.push(issue('INVALID_SCHEMA', `Item at ${path} must be an object`, path))
+    return null
+  }
+  const skuOk = checkSku(raw.sku, `${path}.sku`, issues)
+  if (typeof raw.id !== 'string' || !raw.id) issues.push(issue('INVALID_SCHEMA', `Item at ${path} is missing id`, `${path}.id`))
+  if (typeof raw.run !== 'string' || !RUNS.has(raw.run)) {
+    issues.push(issue('INVALID_SCHEMA', `Item at ${path} has an invalid run`, `${path}.run`))
+  }
+  if (!isFiniteNumber(raw.offsetIn) || raw.offsetIn < 0) {
+    issues.push(issue('INVALID_DIMENSIONS', 'Item offset must be zero or a positive number', `${path}.offsetIn`))
+  }
+  const widthOk = checkPositive(raw.widthIn, `${path}.widthIn`, issues, 'Item width')
+  checkPositive(raw.heightIn, `${path}.heightIn`, issues, 'Item height')
+  checkPositive(raw.depthIn, `${path}.depthIn`, issues, 'Item depth')
+
+  if (raw.stockSku !== undefined) checkSku(raw.stockSku, `${path}.stockSku`, issues)
+  if (raw.cutWidthIn !== undefined) checkPositive(raw.cutWidthIn, `${path}.cutWidthIn`, issues, 'Cut width')
+  if (raw.hand !== undefined && raw.hand !== 'L' && raw.hand !== 'R') {
+    issues.push(issue('INVALID_SCHEMA', `Item at ${path} has an invalid hand`, `${path}.hand`))
+  }
+  if (raw.label !== undefined && typeof raw.label !== 'string') {
+    issues.push(issue('INVALID_SCHEMA', `Item at ${path} has an invalid label`, `${path}.label`))
+  }
+
+  if (skuOk && widthOk) {
+    const sku = raw.sku as string
+    const catalog = getSku(sku)
+    const cut = sku.startsWith('CUT-') || raw.cutWidthIn !== undefined || catalog?.isFiller || catalog?.isPanel
+    if (catalog?.widthIn != null && !cut && Math.abs((raw.widthIn as number) - catalog.widthIn) > 0.05) {
+      issues.push(
+        issue(
+          'INVALID_DIMENSIONS',
+          `${sku} width ${raw.widthIn}" does not match catalog width ${catalog.widthIn}"`,
+          `${path}.widthIn`,
+        ),
+      )
+    }
+  }
+
+  if (issues.some((row) => row.path === path || row.path?.startsWith(`${path}.`))) return null
+  return raw as unknown as PlacedItem
+}
+
+function validateOpening(raw: unknown, path: string, wallLength: number | null, issues: LayoutIssue[]): Opening | null {
+  if (!isRecord(raw)) {
+    issues.push(issue('INVALID_SCHEMA', `Opening at ${path} must be an object`, path))
+    return null
+  }
+  if (typeof raw.id !== 'string' || !raw.id) issues.push(issue('INVALID_SCHEMA', `Opening at ${path} is missing id`, `${path}.id`))
+  if (raw.kind !== 'window' && raw.kind !== 'door') {
+    issues.push(issue('INVALID_SCHEMA', `Opening at ${path} must be a window or door`, `${path}.kind`))
+  }
+  if (!isFiniteNumber(raw.offsetIn) || raw.offsetIn < 0) {
+    issues.push(issue('INVALID_DIMENSIONS', 'Opening offset must be zero or a positive number', `${path}.offsetIn`))
+  }
+  const widthOk = checkPositive(raw.widthIn, `${path}.widthIn`, issues, 'Opening width')
+  checkPositive(raw.heightIn, `${path}.heightIn`, issues, 'Opening height')
+  if (!isFiniteNumber(raw.sillIn) || raw.sillIn < 0) {
+    issues.push(issue('INVALID_DIMENSIONS', 'Opening sill must be zero or a positive number', `${path}.sillIn`))
+  }
+  if (widthOk && isFiniteNumber(raw.offsetIn) && wallLength != null) {
+    if (raw.offsetIn < -0.01 || raw.offsetIn + (raw.widthIn as number) > wallLength + 0.01) {
+      issues.push(issue('INVALID_DIMENSIONS', `Opening at ${path} extends past the wall`, path))
+    }
+  }
+  if (issues.some((row) => row.path === path || row.path?.startsWith(`${path}.`))) return null
+  return raw as unknown as Opening
+}
+
+function validateWall(raw: unknown, path: string, issues: LayoutIssue[]): Wall | null {
+  if (!isRecord(raw)) {
+    issues.push(issue('INVALID_SCHEMA', `Wall at ${path} must be an object`, path))
+    return null
+  }
+  if (typeof raw.id !== 'string' || !raw.id) issues.push(issue('INVALID_SCHEMA', `Wall at ${path} is missing id`, `${path}.id`))
+  if (typeof raw.name !== 'string' || !raw.name.trim()) {
+    issues.push(issue('INVALID_SCHEMA', `Wall at ${path} is missing a name`, `${path}.name`))
+  }
+  const lengthOk = checkPositive(raw.lengthIn, `${path}.lengthIn`, issues, 'Wall length')
+  if (lengthOk && ((raw.lengthIn as number) < 12 || (raw.lengthIn as number) > 600)) {
+    issues.push(issue('INVALID_DIMENSIONS', 'Wall length must be between 12 and 600 inches', `${path}.lengthIn`))
+  }
+  if (typeof raw.role !== 'string' || !WALL_ROLES.has(raw.role)) {
+    issues.push(issue('INVALID_SCHEMA', `Wall at ${path} has an invalid role`, `${path}.role`))
+  }
+  for (const key of ['originX', 'originY', 'dirX', 'dirY', 'inwardX', 'inwardY'] as const) {
+    checkFinite(raw[key], `${path}.${key}`, issues, `Wall ${key}`)
+  }
+  if (!Array.isArray(raw.items)) issues.push(issue('INVALID_SCHEMA', `Wall at ${path} is missing items`, `${path}.items`))
+  if (!Array.isArray(raw.openings)) issues.push(issue('INVALID_SCHEMA', `Wall at ${path} is missing openings`, `${path}.openings`))
+
+  const wallLength = lengthOk ? (raw.lengthIn as number) : null
+  if (Array.isArray(raw.items)) {
+    raw.items.forEach((item, index) => validateItem(item, `${path}.items[${index}]`, issues))
+  }
+  if (Array.isArray(raw.openings)) {
+    raw.openings.forEach((opening, index) => validateOpening(opening, `${path}.openings[${index}]`, wallLength, issues))
+  }
+  if (issues.some((row) => row.path === path || row.path?.startsWith(`${path}.`))) return null
+  return raw as unknown as Wall
+}
+
+function validateIsland(raw: unknown, issues: LayoutIssue[]): Island | null {
+  if (raw == null) return null
+  if (!isRecord(raw)) {
+    issues.push(issue('INVALID_SCHEMA', 'Island must be an object or null', 'island'))
+    return null
+  }
+  if (typeof raw.enabled !== 'boolean') issues.push(issue('INVALID_SCHEMA', 'Island enabled must be boolean', 'island.enabled'))
+  if (typeof raw.name !== 'string' || !raw.name.trim()) issues.push(issue('INVALID_SCHEMA', 'Island is missing a name', 'island.name'))
+  checkFinite(raw.xIn, 'island.xIn', issues, 'Island x')
+  checkFinite(raw.yIn, 'island.yIn', issues, 'Island y')
+  checkPositive(raw.widthIn, 'island.widthIn', issues, 'Island width')
+  checkPositive(raw.depthIn, 'island.depthIn', issues, 'Island depth')
+  if (!Array.isArray(raw.items)) issues.push(issue('INVALID_SCHEMA', 'Island is missing items', 'island.items'))
+  else raw.items.forEach((item, index) => validateItem(item, `island.items[${index}]`, issues))
+  if (issues.some((row) => row.path === 'island' || row.path?.startsWith('island.'))) return null
+  return raw as unknown as Island
+}
+
+function validateRoom(raw: unknown, issues: LayoutIssue[]): void {
+  if (!isRecord(raw)) {
+    issues.push(issue('INVALID_SCHEMA', 'Room settings are missing', 'room'))
+    return
+  }
+  const ceilingOk = checkPositive(raw.ceilingHeightIn, 'room.ceilingHeightIn', issues, 'Ceiling height')
+  if (ceilingOk && ((raw.ceilingHeightIn as number) < 60 || (raw.ceilingHeightIn as number) > 240)) {
+    issues.push(issue('INVALID_DIMENSIONS', 'Ceiling height must be between 60 and 240 inches', 'room.ceilingHeightIn'))
+  }
+  checkPositive(raw.counterHeightIn, 'room.counterHeightIn', issues, 'Counter height')
+  checkPositive(raw.baseHeightIn, 'room.baseHeightIn', issues, 'Base height')
+  checkPositive(raw.topThicknessIn, 'room.topThicknessIn', issues, 'Top thickness')
+  checkPositive(raw.backsplashGapIn, 'room.backsplashGapIn', issues, 'Backsplash gap')
+  checkPositive(raw.toeKickIn, 'room.toeKickIn', issues, 'Toe kick')
+  if (raw.upperHeightIn !== 30 && raw.upperHeightIn !== 36 && raw.upperHeightIn !== 42) {
+    issues.push(issue('INVALID_DIMENSIONS', 'Upper height must be 30, 36, or 42 inches', 'room.upperHeightIn'))
+  }
+}
+
+export function validateLayout(input: unknown): ValidateLayoutResult {
+  const issues: LayoutIssue[] = []
+  if (HIGHLAND_CATALOG.length !== CATALOG_SKU_COUNT) {
+    issues.push(issue('INVALID_SCHEMA', 'Highland catalog failed to load all 205 SKUs'))
+  }
+  if (!isRecord(input)) {
+    return { ok: false, issues: [issue('INVALID_SCHEMA', 'Layout must be a JSON object')] }
+  }
+  if (input.version !== 1) issues.push(issue('INVALID_SCHEMA', 'Layout version must be 1', 'version'))
+  if (typeof input.id !== 'string' || !input.id) issues.push(issue('INVALID_SCHEMA', 'Layout is missing id', 'id'))
+  if (typeof input.name !== 'string') issues.push(issue('INVALID_SCHEMA', 'Layout is missing name', 'name'))
+  if (typeof input.finish !== 'string' || !(FINISHES as readonly string[]).includes(input.finish)) {
+    issues.push(issue('INVALID_SCHEMA', 'Layout finish is not a Highland door style', 'finish'))
+  }
+  if (typeof input.preset !== 'string' || !PRESETS.has(input.preset)) {
+    issues.push(issue('INVALID_SCHEMA', 'Layout preset is invalid', 'preset'))
+  }
+  validateRoom(input.room, issues)
+  if (!Array.isArray(input.walls) || input.walls.length === 0) {
+    issues.push(issue('INVALID_SCHEMA', 'Layout must include at least one wall', 'walls'))
+  } else if (input.walls.length > 12) {
+    issues.push(issue('INVALID_SCHEMA', 'Layout cannot include more than 12 walls', 'walls'))
+  } else {
+    input.walls.forEach((wall, index) => validateWall(wall, `walls[${index}]`, issues))
+  }
+  const itemCount = countPlacedItems(input)
+  const openingCount = countOpenings(input)
+  if (itemCount > 200) issues.push(issue('INVALID_SCHEMA', 'Layout cannot include more than 200 placed items', 'walls'))
+  if (openingCount > 40) issues.push(issue('INVALID_SCHEMA', 'Layout cannot include more than 40 openings', 'walls'))
+  if (input.island !== null && input.island !== undefined) validateIsland(input.island, issues)
+  if (input.island === undefined) issues.push(issue('INVALID_SCHEMA', 'Layout island must be an object or null', 'island'))
+
+  if (issues.length > 0) return { ok: false, issues }
+
+  return {
+    ok: true,
+    layout: {
+      version: 1,
+      id: input.id as string,
+      name: input.name as string,
+      finish: input.finish as Finish,
+      preset: input.preset as RoomPresetId | 'custom',
+      room: {
+        ceilingHeightIn: (input.room as Layout['room']).ceilingHeightIn,
+        counterHeightIn: (input.room as Layout['room']).counterHeightIn,
+        baseHeightIn: (input.room as Layout['room']).baseHeightIn,
+        topThicknessIn: (input.room as Layout['room']).topThicknessIn,
+        backsplashGapIn: (input.room as Layout['room']).backsplashGapIn,
+        upperHeightIn: (input.room as Layout['room']).upperHeightIn as UpperHeight,
+        toeKickIn: (input.room as Layout['room']).toeKickIn,
+      },
+      walls: input.walls as Wall[],
+      island: (input.island as Island | null) ?? null,
+    },
+  }
+}
+
+export function layoutSkuCodes(layout: Layout): string[] {
+  const codes: string[] = []
+  for (const wall of layout.walls) {
+    for (const item of wall.items) codes.push(item.stockSku ?? (item.sku.startsWith('CUT-') ? item.sku.slice(4) : item.sku))
+  }
+  if (layout.island?.enabled) {
+    for (const item of layout.island.items) codes.push(item.stockSku ?? (item.sku.startsWith('CUT-') ? item.sku.slice(4) : item.sku))
+  }
+  return codes
+}

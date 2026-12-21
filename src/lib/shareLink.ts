@@ -1,0 +1,407 @@
+import { deflateSync, Inflate, strFromU8, strToU8 } from 'fflate'
+import { newId } from './ids'
+import { layoutWallGeometry } from './rooms'
+import type { Finish, Island, Layout, Opening, PlacedItem, RoomPresetId, Wall, WallRole } from './types'
+import { validateLayout, type LayoutIssue } from './validateLayout'
+
+export const SHARE_LAYOUT_VERSION = 'v1'
+export const DEFAULT_SHARE_BASE_URL = 'https://jteiii.github.io/highland-cabinet-planner/'
+export const MAX_SHARE_TOKEN_CHARS = 16_384
+export const MAX_SHARE_INFLATED_BYTES = 131_072
+export const MAX_SHARE_WALLS = 12
+export const MAX_SHARE_ITEMS = 200
+export const MAX_SHARE_OPENINGS = 40
+
+export interface ShareLinkError {
+  code:
+    | 'MALFORMED'
+    | 'UNSUPPORTED_VERSION'
+    | 'INFLATE_FAILED'
+    | 'INVALID_JSON'
+    | 'INVALID_SCHEMA'
+    | 'UNKNOWN_SKU'
+    | 'INVALID_DIMENSIONS'
+    | 'LIMIT_EXCEEDED'
+  message: string
+  details?: string[]
+}
+
+export type DecodeLayoutResult =
+  | { ok: true; layout: Layout }
+  | { ok: false; error: ShareLinkError }
+
+type WireItem = [string, 0 | 1, number, number, number, number] | [string, 0 | 1, number, number, number, number, WireItemExtras]
+interface WireItemExtras {
+  c?: number
+  k?: string
+  h?: 'L' | 'R'
+  l?: string
+}
+type WireOpening = [0 | 1, number, number, number, number]
+type WireWall = [string, number, WallRole, WireItem[], WireOpening[]]
+type WireIsland = [string, number, number, number, number, WireItem[], 0 | 1]
+interface WireLayout {
+  v: 1
+  i: string
+  n: string
+  f: Finish
+  p: RoomPresetId | 'custom'
+  r: [number, number, number, number, number, number, number]
+  w: WireWall[]
+  s: WireIsland | null
+}
+
+function fail(code: ShareLinkError['code'], message: string, details?: string[]): DecodeLayoutResult {
+  return details && details.length > 0 ? { ok: false, error: { code, message, details } } : { ok: false, error: { code, message } }
+}
+
+function issuesToError(issues: LayoutIssue[]): ShareLinkError {
+  const unknown = issues.find((row) => row.code === 'UNKNOWN_SKU')
+  const dims = issues.find((row) => row.code === 'INVALID_DIMENSIONS')
+  const primary = unknown ?? dims ?? issues[0]
+  return {
+    code: primary?.code ?? 'INVALID_SCHEMA',
+    message: primary?.message ?? 'Layout failed validation',
+    details: issues.map((row) => row.message),
+  }
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/g, '')
+}
+
+function base64UrlToBytes(token: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9\-_]+$/.test(token)) return null
+  const padded = token.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (token.length % 4)) % 4)
+  try {
+    const binary = atob(padded)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
+function packItem(item: PlacedItem): WireItem {
+  const run: 0 | 1 = item.run === 'upper' ? 1 : 0
+  const extras: WireItemExtras = {}
+  if (item.cutWidthIn != null) extras.c = item.cutWidthIn
+  if (item.stockSku) extras.k = item.stockSku
+  if (item.hand) extras.h = item.hand
+  if (item.label) extras.l = item.label
+  if (Object.keys(extras).length === 0) {
+    return [item.sku, run, item.offsetIn, item.widthIn, item.heightIn, item.depthIn]
+  }
+  return [item.sku, run, item.offsetIn, item.widthIn, item.heightIn, item.depthIn, extras]
+}
+
+function unpackItem(raw: unknown): PlacedItem | null {
+  if (!Array.isArray(raw) || raw.length < 6) return null
+  const [sku, run, offsetIn, widthIn, heightIn, depthIn, extras] = raw
+  if (typeof sku !== 'string' || (run !== 0 && run !== 1)) return null
+  if (![offsetIn, widthIn, heightIn, depthIn].every((n) => typeof n === 'number')) return null
+  const item: PlacedItem = {
+    id: newId('item'),
+    sku,
+    run: run === 1 ? 'upper' : 'lower',
+    offsetIn,
+    widthIn,
+    heightIn,
+    depthIn,
+  }
+  if (extras && typeof extras === 'object' && !Array.isArray(extras)) {
+    const extra = extras as WireItemExtras
+    if (typeof extra.c === 'number') item.cutWidthIn = extra.c
+    if (typeof extra.k === 'string') item.stockSku = extra.k
+    if (extra.h === 'L' || extra.h === 'R') item.hand = extra.h
+    if (typeof extra.l === 'string') item.label = extra.l
+  }
+  return item
+}
+
+function packOpening(opening: Opening): WireOpening {
+  return [opening.kind === 'door' ? 1 : 0, opening.offsetIn, opening.widthIn, opening.heightIn, opening.sillIn]
+}
+
+function unpackOpening(raw: unknown): Opening | null {
+  if (!Array.isArray(raw) || raw.length < 5) return null
+  const [kind, offsetIn, widthIn, heightIn, sillIn] = raw
+  if ((kind !== 0 && kind !== 1) || ![offsetIn, widthIn, heightIn, sillIn].every((n) => typeof n === 'number')) return null
+  return {
+    id: newId('open'),
+    kind: kind === 1 ? 'door' : 'window',
+    offsetIn,
+    widthIn,
+    heightIn,
+    sillIn,
+  }
+}
+
+function packLayout(layout: Layout): WireLayout {
+  return {
+    v: 1,
+    i: layout.id,
+    n: layout.name,
+    f: layout.finish,
+    p: layout.preset,
+    r: [
+      layout.room.ceilingHeightIn,
+      layout.room.counterHeightIn,
+      layout.room.baseHeightIn,
+      layout.room.topThicknessIn,
+      layout.room.backsplashGapIn,
+      layout.room.upperHeightIn,
+      layout.room.toeKickIn,
+    ],
+    w: layout.walls.map((wall) => [
+      wall.name,
+      wall.lengthIn,
+      wall.role,
+      wall.items.map(packItem),
+      wall.openings.map(packOpening),
+    ]),
+    s: layout.island
+      ? [
+          layout.island.name,
+          layout.island.xIn,
+          layout.island.yIn,
+          layout.island.widthIn,
+          layout.island.depthIn,
+          layout.island.items.map(packItem),
+          layout.island.enabled ? 1 : 0,
+        ]
+      : null,
+  }
+}
+
+function wireCounts(wire: Partial<WireLayout>): { walls: number; items: number; openings: number } | null {
+  if (!Array.isArray(wire.w)) return null
+  let items = 0
+  let openings = 0
+  for (const row of wire.w) {
+    if (!Array.isArray(row) || row.length < 5) return null
+    const itemsRaw = row[3]
+    const openingsRaw = row[4]
+    if (!Array.isArray(itemsRaw) || !Array.isArray(openingsRaw)) return null
+    items += itemsRaw.length
+    openings += openingsRaw.length
+  }
+  if (wire.s != null) {
+    if (!Array.isArray(wire.s) || wire.s.length < 7 || !Array.isArray(wire.s[5])) return null
+    items += wire.s[5].length
+  }
+  return { walls: wire.w.length, items, openings }
+}
+
+function inflateCapped(bytes: Uint8Array, maxBytes: number): { ok: true; data: Uint8Array } | { ok: false; overflow: boolean } {
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let overflow = false
+  const inflater = new Inflate((chunk) => {
+    if (overflow) return
+    total += chunk.byteLength
+    if (total > maxBytes) {
+      overflow = true
+      chunks.length = 0
+      return
+    }
+    chunks.push(chunk.slice())
+  })
+  try {
+    const step = 512
+    for (let offset = 0; offset < bytes.length; offset += step) {
+      if (overflow) return { ok: false, overflow: true }
+      const end = Math.min(bytes.length, offset + step)
+      inflater.push(bytes.subarray(offset, end), end === bytes.length)
+    }
+    if (bytes.length === 0) inflater.push(bytes, true)
+  } catch {
+    return { ok: false, overflow: false }
+  }
+  if (overflow) return { ok: false, overflow: true }
+  const data = new Uint8Array(total)
+  let cursor = 0
+  for (const chunk of chunks) {
+    data.set(chunk, cursor)
+    cursor += chunk.byteLength
+  }
+  return { ok: true, data }
+}
+
+function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const wire = raw as Partial<WireLayout>
+  if (wire.v !== 1 || typeof wire.n !== 'string' || typeof wire.f !== 'string' || typeof wire.p !== 'string') return null
+  if (!Array.isArray(wire.r) || wire.r.length !== 7 || !wire.r.every((n) => typeof n === 'number')) return null
+  if (!Array.isArray(wire.w) || wire.w.length === 0) return null
+  const counts = wireCounts(wire)
+  if (!counts) return null
+  if (counts.walls > MAX_SHARE_WALLS) {
+    return { error: { code: 'LIMIT_EXCEEDED', message: `Layout cannot include more than ${MAX_SHARE_WALLS} walls` } }
+  }
+  if (counts.items > MAX_SHARE_ITEMS) {
+    return { error: { code: 'LIMIT_EXCEEDED', message: `Layout cannot include more than ${MAX_SHARE_ITEMS} placed items` } }
+  }
+  if (counts.openings > MAX_SHARE_OPENINGS) {
+    return { error: { code: 'LIMIT_EXCEEDED', message: `Layout cannot include more than ${MAX_SHARE_OPENINGS} openings` } }
+  }
+
+  const walls: Wall[] = []
+  for (const row of wire.w) {
+    if (!Array.isArray(row) || row.length < 5) return null
+    const [name, lengthIn, role, itemsRaw, openingsRaw] = row
+    if (typeof name !== 'string' || typeof lengthIn !== 'number' || typeof role !== 'string') return null
+    if (!Array.isArray(itemsRaw) || !Array.isArray(openingsRaw)) return null
+    const items: PlacedItem[] = []
+    for (const itemRaw of itemsRaw) {
+      const item = unpackItem(itemRaw)
+      if (!item) return null
+      items.push(item)
+    }
+    const openings: Opening[] = []
+    for (const openingRaw of openingsRaw) {
+      const opening = unpackOpening(openingRaw)
+      if (!opening) return null
+      openings.push(opening)
+    }
+    walls.push({
+      id: newId('wall'),
+      name,
+      lengthIn,
+      role: role as WallRole,
+      originX: 0,
+      originY: 0,
+      dirX: 1,
+      dirY: 0,
+      inwardX: 0,
+      inwardY: 1,
+      items,
+      openings,
+    })
+  }
+
+  let island: Island | null = null
+  if (wire.s != null) {
+    if (!Array.isArray(wire.s) || wire.s.length < 7) return null
+    const [name, xIn, yIn, widthIn, depthIn, itemsRaw, enabled] = wire.s
+    if (typeof name !== 'string' || ![xIn, yIn, widthIn, depthIn].every((n) => typeof n === 'number')) return null
+    if (!Array.isArray(itemsRaw) || (enabled !== 0 && enabled !== 1)) return null
+    const items: PlacedItem[] = []
+    for (const itemRaw of itemsRaw) {
+      const item = unpackItem(itemRaw)
+      if (!item) return null
+      items.push(item)
+    }
+    island = { enabled: enabled === 1, name, xIn, yIn, widthIn, depthIn, items }
+  }
+
+  const geo = layoutWallGeometry(walls, island)
+  return {
+    version: 1,
+    id: typeof wire.i === 'string' && wire.i ? wire.i : newId('layout'),
+    name: wire.n,
+    finish: wire.f as Finish,
+    preset: wire.p as RoomPresetId | 'custom',
+    room: {
+      ceilingHeightIn: wire.r[0],
+      counterHeightIn: wire.r[1],
+      baseHeightIn: wire.r[2],
+      topThicknessIn: wire.r[3],
+      backsplashGapIn: wire.r[4],
+      upperHeightIn: wire.r[5] as Layout['room']['upperHeightIn'],
+      toeKickIn: wire.r[6],
+    },
+    walls: geo.walls,
+    island: geo.island,
+  }
+}
+
+export function extractLayoutToken(input: string): string | null {
+  const trimmed = input.trim()
+  if (!trimmed) return null
+  const hashIndex = trimmed.indexOf('#layout=')
+  if (hashIndex >= 0) return trimmed.slice(hashIndex + '#layout='.length).split(/[&#]/)[0] || null
+  if (trimmed.startsWith('layout=')) return trimmed.slice('layout='.length).split(/[&#]/)[0] || null
+  if (trimmed.startsWith('#') && trimmed.includes('layout=')) {
+    const part = trimmed.slice(1).split('&').find((piece) => piece.startsWith('layout='))
+    return part ? part.slice('layout='.length) : null
+  }
+  try {
+    const url = new URL(trimmed)
+    const fromHash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
+    const hashToken = fromHash.split('&').find((piece) => piece.startsWith('layout='))
+    if (hashToken) return hashToken.slice('layout='.length)
+    const queryToken = url.searchParams.get('layout')
+    if (queryToken) return queryToken
+  } catch {
+    // raw token
+  }
+  return trimmed
+}
+
+export function encodeLayoutToHash(project: Layout): string {
+  const checked = validateLayout(project)
+  if (!checked.ok) {
+    throw new Error(checked.issues[0]?.message ?? 'Layout is not shareable')
+  }
+  const packed = strToU8(JSON.stringify(packLayout(checked.layout)))
+  const compressed = deflateSync(packed, { level: 9 })
+  return `#layout=${SHARE_LAYOUT_VERSION}.${bytesToBase64Url(compressed)}`
+}
+
+export function buildShareUrl(project: Layout, baseUrl: string = DEFAULT_SHARE_BASE_URL): string {
+  const base = (baseUrl.trim() || DEFAULT_SHARE_BASE_URL).split('#')[0]
+  return `${base}${encodeLayoutToHash(project)}`
+}
+
+export function decodeLayoutFromUrlOrToken(input: string): DecodeLayoutResult {
+  try {
+    const token = extractLayoutToken(input)
+    if (!token) return fail('MALFORMED', 'No layout token found')
+    if (token.length > MAX_SHARE_TOKEN_CHARS) {
+      return fail('LIMIT_EXCEEDED', `Layout token exceeds ${MAX_SHARE_TOKEN_CHARS} characters`)
+    }
+    const dot = token.indexOf('.')
+    if (dot <= 0) return fail('MALFORMED', 'Layout token is missing a version prefix')
+    const version = token.slice(0, dot)
+    const payload = token.slice(dot + 1)
+    if (version !== SHARE_LAYOUT_VERSION) {
+      return fail('UNSUPPORTED_VERSION', `Unsupported layout version "${version}"`)
+    }
+    if (!payload) return fail('MALFORMED', 'Layout token payload is empty')
+    const bytes = base64UrlToBytes(payload)
+    if (!bytes) return fail('MALFORMED', 'Layout token is not valid base64url')
+    const inflated = inflateCapped(bytes, MAX_SHARE_INFLATED_BYTES)
+    if (!inflated.ok) {
+      return inflated.overflow
+        ? fail('LIMIT_EXCEEDED', `Decompressed layout exceeds ${MAX_SHARE_INFLATED_BYTES} bytes`)
+        : fail('INFLATE_FAILED', 'Layout token could not be decompressed')
+    }
+    let json: string
+    try {
+      json = strFromU8(inflated.data)
+    } catch {
+      return fail('INFLATE_FAILED', 'Layout token could not be decompressed')
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(json)
+    } catch {
+      return fail('INVALID_JSON', 'Layout token did not contain valid JSON')
+    }
+    const unpacked = unpackLayout(parsed)
+    if (!unpacked) return fail('INVALID_SCHEMA', 'Layout token is missing required layout fields')
+    if ('error' in unpacked) return { ok: false, error: unpacked.error }
+    const checked = validateLayout(unpacked)
+    if (!checked.ok) return { ok: false, error: issuesToError(checked.issues) }
+    return { ok: true, layout: checked.layout }
+  } catch {
+    return fail('MALFORMED', 'Layout token could not be decoded')
+  }
+}
