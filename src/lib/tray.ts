@@ -2,7 +2,7 @@ import { searchCatalog } from './catalog'
 import { parseInches } from './inches'
 import type { CatalogItem, UpperHeight } from './types'
 
-export type TrayTab = 'Base' | 'Wall' | 'Tall' | 'Vanity' | 'Fillers'
+export type TrayTab = 'Base' | 'Wall' | 'Tall' | 'Vanity' | 'Bath Fixtures' | 'Fillers'
 
 function isWallTrayItem(item: CatalogItem): boolean {
   return item.pickerTab === 'Wall' || item.pickerTab === 'Fridge Wall' || (item.pickerTab === 'Corner' && item.placement === 'upper')
@@ -31,6 +31,7 @@ export function filterTrayItems(
     if (tab === 'Wall' && !allWallHeights && !matchesDefaultWallHeight(item, upperHeightIn)) return false
     if (tab === 'Tall' && item.pickerTab !== 'Tall') return false
     if (tab === 'Vanity' && item.pickerTab !== 'Vanity') return false
+    if (tab === 'Bath Fixtures' && item.pickerTab !== 'Bath Fixtures') return false
     if (tab === 'Fillers' && item.pickerTab !== 'Fillers & Panels') return false
     if (width != null && item.widthIn !== width) return false
     return true

@@ -235,6 +235,7 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
 .svg-tiny { font-size: 3.2px; fill: #3d5563; }
 .svg-label.warn, .warn { fill: #b42318; color: #b42318; }
 .wall-hit, .elev-item, .opening-hit { cursor: pointer; }
+.plan-walk { pointer-events: none; }
 .print-sheet { display: none; }
 
 @media (max-width: 980px) {

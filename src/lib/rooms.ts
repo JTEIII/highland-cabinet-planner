@@ -1,5 +1,5 @@
 import { newId } from './ids'
-import type { Island, Layout, RoomPresetId, RoomSettings, UpperHeight, Wall, WallRole } from './types'
+import type { Island, IslandRotation, Layout, RoomPresetId, RoomSettings, UpperHeight, Wall, WallRole } from './types'
 
 export const DEFAULT_ROOM: RoomSettings = {
   ceilingHeightIn: 96,
@@ -94,7 +94,12 @@ export function seedsForPreset(preset: RoomPresetId): { walls: WallSeed[]; islan
       }
     case 'bath-vanity':
       return {
-        walls: [{ name: 'Vanity Wall', lengthIn: 72, role: 'north' }],
+        walls: [
+          { name: 'Wet Wall (Vanity)', lengthIn: 96, role: 'north' },
+          { name: 'Tub Wall', lengthIn: 60, role: 'east' },
+          { name: 'Opposite Wall', lengthIn: 96, role: 'south' },
+          { name: 'Entry Wall', lengthIn: 60, role: 'west' },
+        ],
         island: false,
         room: { upperHeightIn: 30 },
       }
@@ -114,7 +119,7 @@ export function layoutWallGeometry(walls: Wall[], island: Island | null): { wall
   const south = byRole('south')
   const free = walls.filter((w) => w.role === 'free')
 
-  const roomDepth = Math.max(west?.lengthIn ?? 0, east?.lengthIn ?? 0, 96)
+  const roomDepth = west || east ? Math.max(west?.lengthIn ?? 0, east?.lengthIn ?? 0) : 96
   const galleyGap = 42
   const baseDepth = 24
 
@@ -152,18 +157,43 @@ export function layoutWallGeometry(walls: Wall[], island: Island | null): { wall
 
   void free
 
-  let nextIsland = island
-  if (island?.enabled) {
-    const roomW = north?.lengthIn ?? south?.lengthIn ?? 144
-    const roomD = west || east ? roomDepth : south ? baseDepth + galleyGap + baseDepth : 120
-    nextIsland = {
-      ...island,
-      xIn: Math.max(36, (roomW - island.widthIn) / 2),
-      yIn: Math.max(48, (roomD - island.depthIn) / 2 + 12),
-    }
-  }
+  return { walls: withFree, island }
+}
 
-  return { walls: withFree, island: nextIsland }
+function centerIslandInRoom(walls: Wall[], island: Island): Island {
+  const byRole = (role: WallRole) => walls.find((wall) => wall.role === role)
+  const north = byRole('north')
+  const west = byRole('west')
+  const east = byRole('east')
+  const south = byRole('south')
+  const roomDepth = west || east ? Math.max(west?.lengthIn ?? 0, east?.lengthIn ?? 0) : 96
+  const galleyGap = 42
+  const baseDepth = 24
+  const roomW = north?.lengthIn ?? south?.lengthIn ?? 144
+  const roomD = west || east ? roomDepth : south ? baseDepth + galleyGap + baseDepth : 120
+  const vertical = island.rotationDeg === 90 || island.rotationDeg === 270
+  const boxW = vertical ? island.depthIn : island.widthIn
+  const boxH = vertical ? island.widthIn : island.depthIn
+  return {
+    ...island,
+    xIn: Math.max(36, (roomW - boxW) / 2),
+    yIn: Math.max(48, (roomD - boxH) / 2 + 12),
+  }
+}
+
+function syncBathOppositeWalls(layout: Layout, walls: Wall[], wallId: string, lengthIn: number): Wall[] {
+  if (layout.preset !== 'bath-vanity') return walls
+  const roles = new Set(walls.map((wall) => wall.role))
+  if (!roles.has('north') || !roles.has('south') || !roles.has('east') || !roles.has('west')) return walls
+  const edited = walls.find((wall) => wall.id === wallId)
+  if (!edited) return walls
+  if (edited.role === 'north' || edited.role === 'south') {
+    return walls.map((wall) => (wall.role === 'north' || wall.role === 'south' ? { ...wall, lengthIn } : wall))
+  }
+  if (edited.role === 'east' || edited.role === 'west') {
+    return walls.map((wall) => (wall.role === 'east' || wall.role === 'west' ? { ...wall, lengthIn } : wall))
+  }
+  return walls
 }
 
 export function createLayoutFromPreset(preset: RoomPresetId, name?: string): Layout {
@@ -180,7 +210,7 @@ export function createLayoutFromPreset(preset: RoomPresetId, name?: string): Lay
     preset,
     room,
     walls: geo.walls,
-    island: geo.island,
+    island: geo.island?.enabled ? centerIslandInRoom(geo.walls, geo.island) : geo.island,
   }
 }
 
@@ -200,7 +230,12 @@ export function renameWall(layout: Layout, wallId: string, name: string): Layout
 }
 
 export function setWallLength(layout: Layout, wallId: string, lengthIn: number): Layout {
-  const walls = layout.walls.map((w) => (w.id === wallId ? { ...w, lengthIn } : w))
+  const walls = syncBathOppositeWalls(
+    layout,
+    layout.walls.map((w) => (w.id === wallId ? { ...w, lengthIn } : w)),
+    wallId,
+    lengthIn,
+  )
   const geo = layoutWallGeometry(walls, layout.island)
   return { ...layout, walls: geo.walls, island: geo.island }
 }
@@ -221,15 +256,57 @@ export function removeWall(layout: Layout, wallId: string): Layout {
 
 export function setIslandSize(layout: Layout, widthIn: number, depthIn: number): Layout {
   if (!layout.island) return layout
-  const island = { ...layout.island, widthIn, depthIn }
-  const geo = layoutWallGeometry(layout.walls, island)
-  return { ...layout, island: geo.island }
+  return { ...layout, island: { ...layout.island, widthIn, depthIn } }
+}
+
+export function setIslandPosition(layout: Layout, xIn: number, yIn: number): Layout {
+  if (!layout.island) return layout
+  return {
+    ...layout,
+    island: {
+      ...layout.island,
+      xIn: Math.max(0, xIn),
+      yIn: Math.max(0, yIn),
+    },
+  }
+}
+
+export function rotateIsland(layout: Layout, nextDeg?: IslandRotation): Layout {
+  if (!layout.island) return layout
+  const current = layout.island.rotationDeg === 90 || layout.island.rotationDeg === 180 || layout.island.rotationDeg === 270
+    ? layout.island.rotationDeg
+    : 0
+  const rotationDeg = nextDeg ?? ((((current + 90) % 360) as IslandRotation))
+  if (rotationDeg !== 0 && rotationDeg !== 90 && rotationDeg !== 180 && rotationDeg !== 270) return layout
+  const vertical = current === 90 || current === 270
+  const boxW = vertical ? layout.island.depthIn : layout.island.widthIn
+  const boxH = vertical ? layout.island.widthIn : layout.island.depthIn
+  const cx = layout.island.xIn + boxW / 2
+  const cy = layout.island.yIn + boxH / 2
+  const rotated = { ...layout.island, rotationDeg }
+  const nextVertical = rotationDeg === 90 || rotationDeg === 270
+  const nextBox = {
+    w: nextVertical ? rotated.depthIn : rotated.widthIn,
+    h: nextVertical ? rotated.widthIn : rotated.depthIn,
+  }
+  return {
+    ...layout,
+    island: {
+      ...rotated,
+      xIn: Math.max(0, cx - nextBox.w / 2),
+      yIn: Math.max(0, cy - nextBox.h / 2),
+    },
+  }
 }
 
 export function toggleIsland(layout: Layout, enabled: boolean): Layout {
+  const creatingDefault = enabled && !layout.island
   const island = enabled ? { ...(layout.island ?? defaultIsland()), enabled: true } : layout.island ? { ...layout.island, enabled: false } : null
   const geo = layoutWallGeometry(layout.walls, island)
-  return { ...layout, island: geo.island }
+  return {
+    ...layout,
+    island: creatingDefault && geo.island?.enabled ? centerIslandInRoom(geo.walls, geo.island) : geo.island,
+  }
 }
 
 export function upperBottomIn(room: RoomSettings): number {

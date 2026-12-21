@@ -152,11 +152,12 @@ export function collectWarnings(layout: Layout): LayoutWarning[] {
     }
   }
 
+  const bath = layout.preset === 'bath-vanity'
   for (const walk of computeWalkways(layout)) {
     if (walk.status === 'tight') {
-      warnings.push(warn('error', `${walk.label} walkway is ${formatInches(walk.clearanceIn)} (tight under 36")`))
+      warnings.push(warn('error', `${walk.label} walkway is ${formatInches(walk.clearanceIn)} (${bath ? 'tight under 21"' : 'tight under 36"'})`))
     } else if (walk.status === 'standard-tight') {
-      warnings.push(warn('warn', `${walk.label} walkway is ${formatInches(walk.clearanceIn)} (standard work aisle is 42")`))
+      warnings.push(warn('warn', `${walk.label} walkway is ${formatInches(walk.clearanceIn)} (${bath ? 'standard bathroom clearance is 24"' : 'standard work aisle is 42"'})`))
     }
   }
 

@@ -1,4 +1,4 @@
-import { APPLIANCE_CODES, CATALOG_SKU_COUNT, HIGHLAND_CATALOG, getSku } from './catalog'
+import { APPLIANCE_CODES, BATH_FIXTURE_CODES, CATALOG_SKU_COUNT, HIGHLAND_CATALOG, getSku } from './catalog'
 import { FINISHES, type Finish, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type UpperHeight, type Wall } from './types'
 
 export interface LayoutIssue {
@@ -25,6 +25,7 @@ const WALL_ROLES: ReadonlySet<string> = new Set(['north', 'west', 'east', 'south
 const RUNS: ReadonlySet<string> = new Set(['lower', 'upper'])
 const HIGHLAND_CODES = new Set(HIGHLAND_CATALOG.map((item) => item.code))
 const APPLIANCE_SET = new Set<string>(APPLIANCE_CODES)
+const BATH_FIXTURE_SET = new Set<string>(BATH_FIXTURE_CODES)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -60,7 +61,7 @@ function issue(code: LayoutIssue['code'], message: string, path?: string): Layou
 }
 
 function knownPlaceableSku(code: string): boolean {
-  if (HIGHLAND_CODES.has(code) || APPLIANCE_SET.has(code)) return true
+  if (HIGHLAND_CODES.has(code) || APPLIANCE_SET.has(code) || BATH_FIXTURE_SET.has(code)) return true
   if (code.startsWith('CUT-')) {
     const stock = code.slice(4)
     return HIGHLAND_CODES.has(stock)
@@ -74,7 +75,7 @@ function checkSku(code: unknown, path: string, issues: LayoutIssue[]): code is s
     return false
   }
   if (!knownPlaceableSku(code) || !getSku(code)) {
-    issues.push(issue('UNKNOWN_SKU', `Unknown SKU "${code}" is not in the Highland 205-SKU catalog or appliance list`, path))
+    issues.push(issue('UNKNOWN_SKU', `Unknown SKU "${code}" is not in the Highland 205-SKU catalog, appliance list, or bath fixture list`, path))
     return false
   }
   return true
@@ -91,6 +92,14 @@ function checkPositive(value: unknown, path: string, issues: LayoutIssue[], labe
 function checkFinite(value: unknown, path: string, issues: LayoutIssue[], label: string): value is number {
   if (!isFiniteNumber(value)) {
     issues.push(issue('INVALID_DIMENSIONS', `${label} must be a finite number`, path))
+    return false
+  }
+  return true
+}
+
+function checkIslandCoord(value: unknown, path: string, issues: LayoutIssue[], label: string): value is number {
+  if (!isFiniteNumber(value) || value < 0 || value > 2000) {
+    issues.push(issue('INVALID_DIMENSIONS', `${label} must be between 0 and 2000 inches`, path))
     return false
   }
   return true
@@ -208,10 +217,13 @@ function validateIsland(raw: unknown, issues: LayoutIssue[]): Island | null {
   }
   if (typeof raw.enabled !== 'boolean') issues.push(issue('INVALID_SCHEMA', 'Island enabled must be boolean', 'island.enabled'))
   if (typeof raw.name !== 'string' || !raw.name.trim()) issues.push(issue('INVALID_SCHEMA', 'Island is missing a name', 'island.name'))
-  checkFinite(raw.xIn, 'island.xIn', issues, 'Island x')
-  checkFinite(raw.yIn, 'island.yIn', issues, 'Island y')
+  checkIslandCoord(raw.xIn, 'island.xIn', issues, 'Island x')
+  checkIslandCoord(raw.yIn, 'island.yIn', issues, 'Island y')
   checkPositive(raw.widthIn, 'island.widthIn', issues, 'Island width')
   checkPositive(raw.depthIn, 'island.depthIn', issues, 'Island depth')
+  if (raw.rotationDeg !== undefined && raw.rotationDeg !== 0 && raw.rotationDeg !== 90 && raw.rotationDeg !== 180 && raw.rotationDeg !== 270) {
+    issues.push(issue('INVALID_SCHEMA', 'Island rotation must be 0, 90, 180, or 270 degrees', 'island.rotationDeg'))
+  }
   if (!Array.isArray(raw.items)) issues.push(issue('INVALID_SCHEMA', 'Island is missing items', 'island.items'))
   else raw.items.forEach((item, index) => validateItem(item, `island.items[${index}]`, issues))
   if (issues.some((row) => row.path === 'island' || row.path?.startsWith('island.'))) return null

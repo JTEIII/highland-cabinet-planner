@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync, strToU8 } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { decodeDarrylLayout, encodeDarrylLayout } from '../darryl'
-import { createLayoutFromPreset } from '../rooms'
+import { darrylSchemaExample, decodeDarrylLayout, encodeDarrylLayout } from '../darryl'
+import { createLayoutFromPreset, toggleIsland } from '../rooms'
 import { createSampleLShape } from '../sample'
 import {
   buildShareUrl,
@@ -20,6 +20,7 @@ import {
   rememberPreLinkBackup,
 } from '../storage'
 import type { Layout, PlacedItem } from '../types'
+import { validateLayout } from '../validateLayout'
 
 function item(partial: Omit<PlacedItem, 'id'>): PlacedItem {
   return { ...partial, id: `item-${partial.sku}-${partial.offsetIn}` }
@@ -219,6 +220,41 @@ describe('share link codec', () => {
     expect(longDecoded.ok).toBe(false)
     if (!longDecoded.ok) expect(longDecoded.error.message).toMatch(/600|Wall length/)
   })
+
+  it('rejects negative and absurd island coordinates in validation and share decode', () => {
+    let layout = toggleIsland(createLayoutFromPreset('kitchen-island'), true)
+    layout = { ...layout, island: { ...layout.island!, xIn: -4, yIn: 48 } }
+    const negative = validateLayout(layout)
+    expect(negative.ok).toBe(false)
+    if (!negative.ok) expect(negative.issues.some((issue) => issue.message.includes('Island x'))).toBe(true)
+
+    layout = { ...layout, island: { ...layout.island!, xIn: 48, yIn: 1e9 } }
+    const huge = validateLayout(layout)
+    expect(huge.ok).toBe(false)
+    if (!huge.ok) expect(huge.issues.some((issue) => issue.message.includes('Island y'))).toBe(true)
+
+    const negativeWire = {
+      v: 1,
+      i: 'layout-neg-island',
+      n: 'Negative island',
+      f: 'Shaker White',
+      p: 'kitchen-island',
+      r: [96, 36, 34.5, 1.5, 18, 42, 4.5],
+      w: [['Wall A', 144, 'north', [], []], ['Wall B', 120, 'west', [], []]],
+      s: ['Island', -1, 72, 72, 36, [], 1],
+    }
+    const negativeDecoded = decodeLayoutFromUrlOrToken(encodeWire(negativeWire))
+    expect(negativeDecoded.ok).toBe(false)
+    if (!negativeDecoded.ok) expect(negativeDecoded.error.message).toMatch(/Island x|Island y|0 and 2000/)
+
+    const hugeWire = {
+      ...negativeWire,
+      s: ['Island', 48, 1e9, 72, 36, [], 1],
+    }
+    const hugeDecoded = decodeLayoutFromUrlOrToken(encodeWire(hugeWire))
+    expect(hugeDecoded.ok).toBe(false)
+    if (!hugeDecoded.ok) expect(hugeDecoded.error.message).toMatch(/Island x|Island y|0 and 2000/)
+  })
 })
 
 describe('pre-link backup', () => {
@@ -259,6 +295,13 @@ describe('pre-link backup', () => {
 })
 
 describe('Darryl CLI', () => {
+  it('encodes the schema example with no blocking errors', () => {
+    const encoded = encodeDarrylLayout(darrylSchemaExample())
+    expect(encoded.ok).toBe(true)
+    if (!encoded.ok) return
+    expect(encoded.urlLength).toBe(encoded.url.length)
+  })
+
   it('encodes and decodes a layout through the CLI and library helpers', () => {
     const dir = mkdtempSync(join(tmpdir(), 'darryl-'))
     const layoutPath = join(dir, 'layout.json')

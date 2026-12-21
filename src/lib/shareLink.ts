@@ -1,7 +1,7 @@
 import { deflateSync, Inflate, strFromU8, strToU8 } from 'fflate'
 import { newId } from './ids'
 import { layoutWallGeometry } from './rooms'
-import type { Finish, Island, Layout, Opening, PlacedItem, RoomPresetId, Wall, WallRole } from './types'
+import type { Finish, Island, IslandRotation, Layout, Opening, PlacedItem, RoomPresetId, Wall, WallRole } from './types'
 import { validateLayout, type LayoutIssue } from './validateLayout'
 
 export const SHARE_LAYOUT_VERSION = 'v1'
@@ -39,7 +39,9 @@ interface WireItemExtras {
 }
 type WireOpening = [0 | 1, number, number, number, number]
 type WireWall = [string, number, WallRole, WireItem[], WireOpening[]]
-type WireIsland = [string, number, number, number, number, WireItem[], 0 | 1]
+type WireIsland =
+  | [string, number, number, number, number, WireItem[], 0 | 1]
+  | [string, number, number, number, number, WireItem[], 0 | 1, IslandRotation]
 interface WireLayout {
   v: 1
   i: string
@@ -167,15 +169,26 @@ function packLayout(layout: Layout): WireLayout {
       wall.openings.map(packOpening),
     ]),
     s: layout.island
-      ? [
-          layout.island.name,
-          layout.island.xIn,
-          layout.island.yIn,
-          layout.island.widthIn,
-          layout.island.depthIn,
-          layout.island.items.map(packItem),
-          layout.island.enabled ? 1 : 0,
-        ]
+      ? layout.island.rotationDeg === 90 || layout.island.rotationDeg === 180 || layout.island.rotationDeg === 270
+        ? [
+            layout.island.name,
+            layout.island.xIn,
+            layout.island.yIn,
+            layout.island.widthIn,
+            layout.island.depthIn,
+            layout.island.items.map(packItem),
+            layout.island.enabled ? 1 : 0,
+            layout.island.rotationDeg,
+          ]
+        : [
+            layout.island.name,
+            layout.island.xIn,
+            layout.island.yIn,
+            layout.island.widthIn,
+            layout.island.depthIn,
+            layout.island.items.map(packItem),
+            layout.island.enabled ? 1 : 0,
+          ]
       : null,
   }
 }
@@ -289,9 +302,13 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
   let island: Island | null = null
   if (wire.s != null) {
     if (!Array.isArray(wire.s) || wire.s.length < 7) return null
-    const [name, xIn, yIn, widthIn, depthIn, itemsRaw, enabled] = wire.s
+    const [name, xIn, yIn, widthIn, depthIn, itemsRaw, enabled, rotationRaw] = wire.s
     if (typeof name !== 'string' || ![xIn, yIn, widthIn, depthIn].every((n) => typeof n === 'number')) return null
+    if (![xIn, yIn].every((n) => Number.isFinite(n) && n >= 0 && n <= 2000)) {
+      return { error: { code: 'INVALID_DIMENSIONS', message: 'Island x and y must be between 0 and 2000 inches' } }
+    }
     if (!Array.isArray(itemsRaw) || (enabled !== 0 && enabled !== 1)) return null
+    if (wire.s.length >= 8 && rotationRaw !== 0 && rotationRaw !== 90 && rotationRaw !== 180 && rotationRaw !== 270) return null
     const items: PlacedItem[] = []
     for (const itemRaw of itemsRaw) {
       const item = unpackItem(itemRaw)
@@ -299,9 +316,18 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
       items.push(item)
     }
     island = { enabled: enabled === 1, name, xIn, yIn, widthIn, depthIn, items }
+    if (rotationRaw === 90 || rotationRaw === 180 || rotationRaw === 270) island.rotationDeg = rotationRaw
   }
 
   const geo = layoutWallGeometry(walls, island)
+  if (island && geo.island) {
+    geo.island = {
+      ...geo.island,
+      xIn: island.xIn,
+      yIn: island.yIn,
+      ...(island.rotationDeg ? { rotationDeg: island.rotationDeg } : {}),
+    }
+  }
   return {
     version: 1,
     id: typeof wire.i === 'string' && wire.i ? wire.i : newId('layout'),

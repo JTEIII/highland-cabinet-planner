@@ -26,7 +26,17 @@ export function highlandOrderBom(rows: BomRow[]): BomRow[] {
 }
 
 export function applianceBom(rows: BomRow[]): BomRow[] {
-  return rows.filter((row) => getSku(row.sku)?.isSynthetic)
+  return rows.filter((row) => {
+    const catalog = getSku(row.sku)
+    return Boolean(catalog?.isSynthetic && catalog.isAppliance)
+  })
+}
+
+export function bathFixtureBom(rows: BomRow[]): BomRow[] {
+  return rows.filter((row) => {
+    const catalog = getSku(row.sku)
+    return Boolean(catalog?.isSynthetic && catalog.category === 'Bath Fixture')
+  })
 }
 
 export function buildBom(layout: Layout): BomRow[] {

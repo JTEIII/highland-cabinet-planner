@@ -13,6 +13,12 @@ export const APPLIANCE_CODES = [
   'SINK36',
 ] as const
 
+export const BATH_FIXTURE_CODES = ['TOILET', 'TUB60', 'TUB30', 'SHOWER36', 'SHOWER60'] as const
+
+export type BathFixtureCode = (typeof BATH_FIXTURE_CODES)[number]
+
+const BATH_FIXTURE_SET = new Set<string>(BATH_FIXTURE_CODES)
+
 const APPLIANCE_RECORDS: CatalogRecord[] = [
   {
     code: 'RANGE30',
@@ -93,8 +99,67 @@ const APPLIANCE_RECORDS: CatalogRecord[] = [
   },
 ]
 
+const BATH_FIXTURE_RECORDS: CatalogRecord[] = [
+  {
+    code: 'TOILET',
+    category: 'Bath Fixture',
+    widthIn: 18,
+    heightIn: 30,
+    depthIn: 28,
+    description: 'Toilet, 18 in',
+    catalogPage: 0,
+    pdfPage: 0,
+    notes: 'Standard toilet footprint, not a Highland SKU',
+  },
+  {
+    code: 'TUB60',
+    category: 'Bath Fixture',
+    widthIn: 60,
+    heightIn: 18,
+    depthIn: 30,
+    description: 'Bathtub, 60 in lengthwise',
+    catalogPage: 0,
+    pdfPage: 0,
+    notes: '5 ft tub along the wall, not a Highland SKU',
+  },
+  {
+    code: 'TUB30',
+    category: 'Bath Fixture',
+    widthIn: 30,
+    heightIn: 18,
+    depthIn: 60,
+    description: 'Alcove bathtub, 30 in end-on',
+    catalogPage: 0,
+    pdfPage: 0,
+    notes: '5 ft alcove tub end-on along a wet wall, not a Highland SKU',
+  },
+  {
+    code: 'SHOWER36',
+    category: 'Bath Fixture',
+    widthIn: 36,
+    heightIn: 80,
+    depthIn: 36,
+    description: 'Walk-in shower, 36 in',
+    catalogPage: 0,
+    pdfPage: 0,
+    notes: '3 ft by 3 ft walk-in shower, not a Highland SKU',
+  },
+  {
+    code: 'SHOWER60',
+    category: 'Bath Fixture',
+    widthIn: 60,
+    heightIn: 80,
+    depthIn: 32,
+    description: 'Walk-in shower, 60 in',
+    catalogPage: 0,
+    pdfPage: 0,
+    notes: '5 ft walk-in shower, not a Highland SKU',
+  },
+]
+
 function pickerTabFor(category: string, code: string): PickerTab {
   if (category === 'Appliance') return 'Appliances'
+  if (category === 'Bath Fixture') return 'Bath Fixtures'
   if (category === 'Base - Drawer') return 'Drawer Base'
   if (category === 'Base - Sink' && code !== 'CSB42') return 'Sink Base'
   if (
@@ -125,6 +190,7 @@ function placementFor(category: string, code: string): Placement {
   if (code === 'SINK30' || code === 'SINK36') return 'lower'
   if (code === 'OTR30' || code === 'HOOD30') return 'upper'
   if (code === 'RANGE30' || code === 'DW24' || code === 'FRIDGE36') return 'lower'
+  if (BATH_FIXTURE_SET.has(code)) return 'lower'
   if (category.startsWith('Tall') || category === 'Vanity - Linen') return 'both'
   if (category.startsWith('Wall')) return 'upper'
   if (category.startsWith('Vanity') && category !== 'Vanity - Towel') return 'lower'
@@ -175,7 +241,12 @@ function decorate(record: CatalogRecord, synthetic: boolean): CatalogItem {
 
 export const HIGHLAND_CATALOG: CatalogItem[] = CATALOG_RECORDS.map((r) => decorate(r, false))
 export const APPLIANCE_CATALOG: CatalogItem[] = APPLIANCE_RECORDS.map((r) => decorate(r, true))
-export const ALL_PLACEABLE: CatalogItem[] = [...HIGHLAND_CATALOG, ...APPLIANCE_CATALOG]
+export const BATH_FIXTURE_CATALOG: CatalogItem[] = BATH_FIXTURE_RECORDS.map((r) => decorate(r, true))
+export const ALL_PLACEABLE: CatalogItem[] = [...HIGHLAND_CATALOG, ...APPLIANCE_CATALOG, ...BATH_FIXTURE_CATALOG]
+
+export function isBathFixtureSku(code: string): boolean {
+  return BATH_FIXTURE_SET.has(code)
+}
 
 const BY_CODE = new Map(ALL_PLACEABLE.map((item) => [item.code, item]))
 

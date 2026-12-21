@@ -1,8 +1,12 @@
 import type { PointerEvent, Ref } from 'react'
-import { getSku } from '../lib/catalog'
+import { BathFixturePlan } from './BathFixtureGraphics'
+import { getSku, isBathFixtureSku } from '../lib/catalog'
 import {
   computeWalkways,
   cornerFootprint,
+  islandItemPlanRect,
+  islandPlanBox,
+  islandRotation,
   itemFootprint,
   itemOccupiesRun,
   planBounds,
@@ -57,6 +61,7 @@ export function PlanView({
       ref={svgRef}
       className="plan-svg"
       viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`}
+      preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label="Top-down cabinet plan"
     >
@@ -135,9 +140,15 @@ export function PlanView({
               const filler = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
               const cx = fp.points.reduce((s, p) => s + p.x, 0) / fp.points.length
               const cy = fp.points.reduce((s, p) => s + p.y, 0) / fp.points.length
-              const labelDepth = filler && item.widthIn <= 6 ? Math.max(item.depthIn || 24, 18) + 8 : null
+              const fixture = isBathFixtureSku(item.sku)
+              const labelDepth = fixture
+                ? Math.min(6, Math.max(3, (item.depthIn || 24) * 0.18))
+                : filler && item.widthIn <= 6
+                  ? Math.max(item.depthIn || 24, 18) + 8
+                  : null
               const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
               const fitted = fitBoxLabel(filler ? item.label ?? `F ${item.widthIn}"` : item.sku, Math.max(item.widthIn, 6))
+              const verticalWall = Math.abs(wall.dirY) > 0.5
               return (
                 <g
                   key={item.id}
@@ -148,12 +159,16 @@ export function PlanView({
                   }}
                   onPointerDown={(e) => onItemPointerDown?.({ wallId: wall.id, itemId: item.id }, e)}
                 >
-                  <polygon
-                    points={poly(fp.points)}
-                    fill={filler ? '#f3d2a2' : sku?.isAppliance ? '#d9e4ea' : '#efe4cc'}
-                    stroke={isSel ? '#c45c26' : '#1b3a4b'}
-                    strokeWidth={isSel ? 1.6 : 0.8}
-                  />
+                  {fixture ? (
+                    <BathFixturePlan wall={wall} item={item} selected={isSel} />
+                  ) : (
+                    <polygon
+                      points={poly(fp.points)}
+                      fill={filler ? '#f3d2a2' : sku?.isAppliance ? '#d9e4ea' : '#efe4cc'}
+                      stroke={isSel ? '#c45c26' : '#1b3a4b'}
+                      strokeWidth={isSel ? 1.6 : 0.8}
+                    />
+                  )}
                   <text
                     x={labelPoint.x}
                     y={labelPoint.y}
@@ -161,6 +176,7 @@ export function PlanView({
                     dominantBaseline="middle"
                     className="svg-label"
                     fontSize={fitted.fontSize}
+                    transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
                   >
                     {fitted.text}
                   </text>
@@ -180,40 +196,51 @@ export function PlanView({
         const p4 = wallPoint(wall, ghost.offsetIn, 24)
         return <polygon key="ghost" points={poly([p1, p2, p3, p4])} fill="rgba(196,92,38,0.25)" stroke="#c45c26" strokeDasharray="2 1.5" />
       })}
-      {ghost && ghost.wallId === 'island' && layout.island?.enabled && (
-        <rect
-          x={layout.island.xIn + ghost.offsetIn}
-          y={layout.island.yIn}
-          width={ghost.widthIn}
-          height={layout.island.depthIn}
-          fill="rgba(196,92,38,0.25)"
-          stroke="#c45c26"
-          strokeDasharray="2 1.5"
-        />
-      )}
+      {ghost && ghost.wallId === 'island' && layout.island?.enabled && (() => {
+        const rect = islandItemPlanRect(layout.island, ghost.offsetIn, ghost.widthIn, layout.island.depthIn)
+        return (
+          <rect
+            x={rect.x}
+            y={rect.y}
+            width={rect.w}
+            height={rect.h}
+            fill="rgba(196,92,38,0.25)"
+            stroke="#c45c26"
+            strokeDasharray="2 1.5"
+          />
+        )
+      })()}
       {badge && (
         <text x={bounds.x + 8} y={bounds.y + 10} className="svg-label" fontSize={4.2}>{badge}</text>
       )}
-      {layout.island?.enabled && (
+      {layout.island?.enabled && (() => {
+        const island = layout.island
+        const box = islandPlanBox(island)
+        const rotation = islandRotation(island)
+        const vertical = rotation === 90 || rotation === 270
+        const labelX = rotation === 90 ? box.x + box.w - 5 : rotation === 270 ? box.x + 5 : box.x + box.w / 2
+        const labelY = rotation === 180 ? box.y + box.h - 4 : rotation === 0 ? box.y + 6 : box.y + box.h * 0.78
+        return (
         <g
           onClick={() => onSelectWall('island')}
           className="wall-hit"
         >
           <rect
-            x={layout.island.xIn}
-            y={layout.island.yIn}
-            width={layout.island.widthIn}
-            height={layout.island.depthIn}
+            x={box.x}
+            y={box.y}
+            width={box.w}
+            height={box.h}
             fill={selectedWallId === 'island' ? '#f3ead6' : '#efe4cc'}
             stroke={selectedWallId === 'island' ? '#c45c26' : '#1b3a4b'}
             strokeWidth={1}
           />
-          {!outlineOnly && layout.island.items.map((item) => {
-            const depth = Math.min(item.depthIn || 24, layout.island!.depthIn)
-            const x = layout.island!.xIn + item.offsetIn
-            const y = layout.island!.yIn + layout.island!.depthIn - depth
+          {!outlineOnly && island.items.map((item) => {
+            const depth = Math.min(item.depthIn || 24, island.depthIn)
+            const rect = islandItemPlanRect(island, item.offsetIn, item.widthIn, depth)
             const fitted = fitBoxLabel(item.label ?? item.sku, item.widthIn)
             const isSel = selected?.itemId === item.id
+            const cx = rect.x + rect.w / 2
+            const cy = rect.y + rect.h / 2
             return (
               <g
                 key={item.id}
@@ -225,33 +252,44 @@ export function PlanView({
                 onPointerDown={(e) => onItemPointerDown?.({ wallId: 'island', itemId: item.id }, e)}
               >
                 <rect
-                  x={x}
-                  y={y}
-                  width={item.widthIn}
-                  height={depth}
+                  x={rect.x}
+                  y={rect.y}
+                  width={rect.w}
+                  height={rect.h}
                   fill={item.stockSku ? '#f3d2a2' : '#e7d7b4'}
                   stroke={isSel ? '#c45c26' : '#1b3a4b'}
                   strokeWidth={isSel ? 1.4 : 0.7}
                 />
-                <text x={x + item.widthIn / 2} y={y + depth / 2} textAnchor="middle" dominantBaseline="middle" className="svg-label" fontSize={fitted.fontSize}>
+                <text
+                  x={cx}
+                  y={cy}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  className="svg-label"
+                  fontSize={fitted.fontSize}
+                  transform={vertical ? `rotate(-90 ${cx} ${cy})` : undefined}
+                >
                   {fitted.text}
                 </text>
               </g>
             )
           })}
           <text
-            x={layout.island.xIn + layout.island.widthIn / 2}
-            y={layout.island.yIn + 6}
+            x={labelX}
+            y={labelY}
             textAnchor="middle"
+            dominantBaseline="middle"
             className="svg-label"
             fontSize={4.2}
+            transform={vertical ? `rotate(-90 ${labelX} ${labelY})` : undefined}
           >
-            Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)}
+            Island {formatInches(island.widthIn)} × {formatInches(island.depthIn)}
           </text>
         </g>
-      )}
+        )
+      })()}
       {!outlineOnly && walks.map((walk) => (
-        <g key={walk.id}>
+        <g key={walk.id} className="plan-walk">
           <line
             x1={walk.x1}
             y1={walk.y1}
@@ -262,8 +300,8 @@ export function PlanView({
             strokeDasharray="2 1.5"
           />
           <text
-            x={(walk.x1 + walk.x2) / 2 + 6}
-            y={(walk.y1 + walk.y2) / 2 - 3}
+            x={(walk.x1 + walk.x2) / 2 + (Math.abs(walk.x2 - walk.x1) < 0.5 ? 14 : 0)}
+            y={(walk.y1 + walk.y2) / 2 + (Math.abs(walk.y2 - walk.y1) < 0.5 ? -5 : 0)}
             textAnchor="middle"
             className={`svg-label ${walk.status === 'ok' ? '' : 'warn'}`}
             fontSize={4.2}

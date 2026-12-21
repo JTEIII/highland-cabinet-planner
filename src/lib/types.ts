@@ -31,6 +31,7 @@ export const PICKER_TABS = [
   'Fridge Wall',
   'Tall',
   'Vanity',
+  'Bath Fixtures',
   'Fillers & Panels',
   'Appliances',
 ] as const
@@ -116,6 +117,8 @@ export interface Wall {
   openings: Opening[]
 }
 
+export type IslandRotation = 0 | 90 | 180 | 270
+
 export interface Island {
   enabled: boolean
   name: string
@@ -124,6 +127,8 @@ export interface Island {
   widthIn: number
   depthIn: number
   items: PlacedItem[]
+  /** Plan orientation. Omitted means 0° so older layouts stay valid. */
+  rotationDeg?: IslandRotation
 }
 
 export interface RoomSettings {

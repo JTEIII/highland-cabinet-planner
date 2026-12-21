@@ -50,7 +50,7 @@ function countAppliances(layout: Layout): number {
   const codes = new Set<string>(APPLIANCE_CODES)
   let count = 0
   const tally = (sku: string) => {
-    if (codes.has(sku) || getSku(sku)?.isSynthetic) count += 1
+    if (codes.has(sku) || getSku(sku)?.isAppliance) count += 1
   }
   for (const wall of layout.walls) for (const item of wall.items) tally(item.sku)
   if (layout.island?.enabled) for (const item of layout.island.items) tally(item.sku)
@@ -137,5 +137,15 @@ export function darrylSchemaExample(): Layout {
       openings: wall.openings.map((opening, openingIndex) => ({ ...opening, id: `open-${wallIndex + 1}-${openingIndex + 1}` })),
     })),
     room: { ...DEFAULT_ROOM, ...sample.room },
+    island: {
+      enabled: true,
+      name: 'Island',
+      xIn: 72,
+      yIn: 68,
+      widthIn: 84,
+      depthIn: 36,
+      rotationDeg: 90,
+      items: [],
+    },
   }
 }
