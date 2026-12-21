@@ -98,7 +98,7 @@ export function updateActiveRoom(project: HouseProject, layout: Layout): HousePr
   }
 }
 
-/** Replace only the active room, keeping its id, name, and finish and leaving every other room in place. */
+/** Replace only the active room, keeping its id, name, finish, upper finish, and trim. */
 export function replaceActiveRoomLayout(project: HouseProject, next: Layout): HouseProject {
   const current = activeRoom(project)
   const replacement: Layout = {
@@ -106,6 +106,8 @@ export function replaceActiveRoomLayout(project: HouseProject, next: Layout): Ho
     id: current.id,
     name: current.name,
     finish: current.finish,
+    ...(current.upperFinish && current.upperFinish !== current.finish ? { upperFinish: current.upperFinish } : {}),
+    ...(current.trim && current.trim.length > 0 ? { trim: current.trim } : {}),
   }
   return {
     ...project,
@@ -130,12 +132,30 @@ export function setProjectFinish(project: HouseProject, finish: Finish): HousePr
 export function setRoomFinish(project: HouseProject, roomId: string, finish: Finish): HouseProject {
   return {
     ...project,
-    rooms: project.rooms.map((room) => (room.id === roomId ? { ...room, finish } : room)),
+    rooms: project.rooms.map((room) => {
+      if (room.id !== roomId) return room
+      const next = { ...room, finish }
+      if (next.upperFinish === finish) delete next.upperFinish
+      return next
+    }),
+  }
+}
+
+export function setRoomUpperFinish(project: HouseProject, roomId: string, upperFinish: Finish | null): HouseProject {
+  return {
+    ...project,
+    rooms: project.rooms.map((room) => {
+      if (room.id !== roomId) return room
+      const next = { ...room }
+      if (!upperFinish || upperFinish === room.finish) delete next.upperFinish
+      else next.upperFinish = upperFinish
+      return next
+    }),
   }
 }
 
 export function projectHasWork(project: HouseProject): boolean {
-  return project.rooms.some((room) => room.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0) || Boolean(room.island?.items.length))
+  return project.rooms.some((room) => room.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0) || Boolean(room.island?.items.length) || Boolean(room.trim?.length) || Boolean(room.upperFinish && room.upperFinish !== room.finish))
 }
 
 export function roomHasUpperItems(layout: Layout): boolean {

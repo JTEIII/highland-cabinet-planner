@@ -1,5 +1,6 @@
 import { getSku } from './catalog'
 import { formatInches } from './inches'
+import { buildProjectOrder, buildRoomOrder } from './orderBom'
 import type { BomRow, HouseProject, Layout, PlacedItem, ProjectBomRow } from './types'
 
 function rowKey(sku: string, notes: string[]): string {
@@ -75,47 +76,12 @@ export function buildBom(layout: Layout): BomRow[] {
   return [...map.values()].sort((a, b) => a.sku.localeCompare(b.sku) || a.notes.join().localeCompare(b.notes.join()))
 }
 
-interface RoomQty {
-  roomName: string
-  qty: number
-}
-
-function formatRoomBreakdown(counts: Map<string, RoomQty>): string {
-  return [...counts.values()].map((row) => `${row.roomName} (${row.qty})`).join(', ')
-}
-
 export function buildProjectBom(project: HouseProject): ProjectBomRow[] {
-  const map = new Map<string, { row: ProjectBomRow; counts: Map<string, RoomQty> }>()
+  return buildProjectOrder(project)
+}
 
-  for (const room of project.rooms) {
-    const roomRows = highlandOrderBom(buildBom(room))
-    for (const row of roomRows) {
-      const key = `${room.finish}::${row.sku}::${row.notes.join('|')}`
-      const existing = map.get(key)
-      if (existing) {
-        existing.row.qty += row.qty
-        const current = existing.counts.get(room.id)
-        existing.counts.set(room.id, { roomName: room.name, qty: (current?.qty ?? 0) + row.qty })
-        existing.row.rooms = [...existing.counts.values()].map((entry) => entry.roomName)
-        existing.row.roomBreakdown = formatRoomBreakdown(existing.counts)
-        continue
-      }
-      const counts = new Map<string, RoomQty>([[room.id, { roomName: room.name, qty: row.qty }]])
-      map.set(key, {
-        counts,
-        row: {
-          ...row,
-          finish: room.finish,
-          rooms: [room.name],
-          roomBreakdown: formatRoomBreakdown(counts),
-        },
-      })
-    }
-  }
-
-  return [...map.values()]
-    .map((entry) => entry.row)
-    .sort((a, b) => a.finish.localeCompare(b.finish) || a.sku.localeCompare(b.sku) || a.notes.join().localeCompare(b.notes.join()))
+export function buildRoomBom(layout: Layout): ProjectBomRow[] {
+  return buildRoomOrder(layout)
 }
 
 export type OrderCsvScope = 'house' | 'room'
@@ -131,7 +97,7 @@ export function orderListCsv(scope: OrderCsvScope, project: HouseProject, room: 
     const roomPart = csvFilenamePart(room.name || 'room', 'room')
     return {
       filename: roomPart === base ? `${base}-current-room-bom.csv` : `${base}-${roomPart}-current-room-bom.csv`,
-      csv: bomToCsv(highlandOrderBom(buildBom(room))),
+      csv: projectBomToCsv(buildRoomBom(room)),
     }
   }
   return {
@@ -140,13 +106,20 @@ export function orderListCsv(scope: OrderCsvScope, project: HouseProject, room: 
   }
 }
 
+export function orderListTsv(scope: OrderCsvScope, project: HouseProject, room: Layout): string {
+  return scope === 'room' ? projectBomToTsv(buildRoomBom(room)) : projectBomToTsv(buildProjectBom(project))
+}
+
+const ORDER_CSV_HEADER = ['Finish', 'Portal SKU', 'Catalog SKU', 'Qty', 'Category', 'Description', 'Width', 'Height', 'Depth', 'Rooms', 'Notes']
+const ORDER_TSV_HEADER = ['Finish', 'Portal SKU', 'Catalog SKU', 'Qty', 'Category', 'Description', 'W', 'H', 'D', 'Rooms', 'Notes']
+
 export function projectBomToCsv(rows: ProjectBomRow[]): string {
-  const header = ['Finish', 'SKU', 'Qty', 'Category', 'Description', 'Width', 'Height', 'Depth', 'Rooms', 'Notes']
-  const lines = [header.join(',')]
+  const lines = [ORDER_CSV_HEADER.join(',')]
   for (const row of rows) {
     const cells = [
       row.finish,
-      row.sku,
+      row.portalSku,
+      row.catalogSku,
       String(row.qty),
       row.category,
       row.description,
@@ -162,13 +135,13 @@ export function projectBomToCsv(rows: ProjectBomRow[]): string {
 }
 
 export function projectBomToTsv(rows: ProjectBomRow[]): string {
-  const header = ['Finish', 'SKU', 'Qty', 'Category', 'Description', 'W', 'H', 'D', 'Rooms', 'Notes']
-  const lines = [header.join('\t')]
+  const lines = [ORDER_TSV_HEADER.join('\t')]
   for (const row of rows) {
     lines.push(
       [
         row.finish,
-        row.sku,
+        row.portalSku,
+        row.catalogSku,
         String(row.qty),
         row.category,
         row.description,

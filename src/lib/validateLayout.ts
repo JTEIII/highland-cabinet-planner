@@ -1,5 +1,6 @@
 import { APPLIANCE_CODES, BATH_FIXTURE_CODES, CATALOG_SKU_COUNT, HIGHLAND_CATALOG, getSku } from './catalog'
-import { FINISHES, type Finish, type HouseProject, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type UpperHeight, type Wall } from './types'
+import { isTrimCatalogSku, MAX_TRIM_ITEMS, MAX_TRIM_NOTE_CHARS, MAX_TRIM_QTY } from './trimCatalog'
+import { FINISHES, type Finish, type HouseProject, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type TrimItem, type UpperHeight, type Wall } from './types'
 import { MAX_PROJECT_ROOMS } from './project'
 
 export const MAX_SHARE_TEXT_CHARS = 120
@@ -236,6 +237,51 @@ function validateIsland(raw: unknown, issues: LayoutIssue[]): Island | null {
   return raw as unknown as Island
 }
 
+function validateTrim(raw: unknown, issues: LayoutIssue[]): TrimItem[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) {
+    issues.push(issue('INVALID_SCHEMA', 'Trim must be an array', 'trim'))
+    return undefined
+  }
+  if (raw.length > MAX_TRIM_ITEMS) {
+    issues.push(issue('INVALID_SCHEMA', `Layout cannot include more than ${MAX_TRIM_ITEMS} trim items`, 'trim'))
+  }
+  const trim: TrimItem[] = []
+  raw.forEach((entry, index) => {
+    const path = `trim[${index}]`
+    if (!isRecord(entry)) {
+      issues.push(issue('INVALID_SCHEMA', `Trim item at ${path} must be an object`, path))
+      return
+    }
+    if (typeof entry.id !== 'string' || !entry.id) issues.push(issue('INVALID_SCHEMA', `Trim item at ${path} is missing id`, `${path}.id`))
+    if (typeof entry.sku !== 'string' || !isTrimCatalogSku(entry.sku)) {
+      issues.push(issue('UNKNOWN_SKU', `Trim SKU at ${path} is not a Highland trim, moulding, or panel SKU`, `${path}.sku`))
+    }
+    if (!Number.isInteger(entry.qty) || (entry.qty as number) < 1 || (entry.qty as number) > MAX_TRIM_QTY) {
+      issues.push(issue('INVALID_DIMENSIONS', `Trim quantity must be an integer from 1 to ${MAX_TRIM_QTY}`, `${path}.qty`))
+    }
+    if (typeof entry.finish !== 'string' || !(FINISHES as readonly string[]).includes(entry.finish)) {
+      issues.push(issue('INVALID_SCHEMA', `Trim finish at ${path} is not a Highland door style`, `${path}.finish`))
+    }
+    if (entry.note !== undefined && typeof entry.note !== 'string') {
+      issues.push(issue('INVALID_SCHEMA', `Trim note at ${path} must be text`, `${path}.note`))
+    } else if (typeof entry.note === 'string' && entry.note.length > MAX_TRIM_NOTE_CHARS) {
+      issues.push(issue('INVALID_SCHEMA', `Trim note cannot exceed ${MAX_TRIM_NOTE_CHARS} characters`, `${path}.note`))
+    }
+    if (typeof entry.id === 'string' && typeof entry.sku === 'string' && isTrimCatalogSku(entry.sku) && Number.isInteger(entry.qty) && typeof entry.finish === 'string' && (FINISHES as readonly string[]).includes(entry.finish)) {
+      const item: TrimItem = {
+        id: entry.id,
+        sku: entry.sku,
+        qty: entry.qty as number,
+        finish: entry.finish as Finish,
+      }
+      if (typeof entry.note === 'string' && entry.note) item.note = entry.note
+      trim.push(item)
+    }
+  })
+  return trim
+}
+
 function validateRoom(raw: unknown, issues: LayoutIssue[]): void {
   if (!isRecord(raw)) {
     issues.push(issue('INVALID_SCHEMA', 'Room settings are missing', 'room'))
@@ -269,6 +315,10 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
   if (typeof input.finish !== 'string' || !(FINISHES as readonly string[]).includes(input.finish)) {
     issues.push(issue('INVALID_SCHEMA', 'Layout finish is not a Highland door style', 'finish'))
   }
+  if (input.upperFinish !== undefined && (typeof input.upperFinish !== 'string' || !(FINISHES as readonly string[]).includes(input.upperFinish))) {
+    issues.push(issue('INVALID_SCHEMA', 'Upper finish is not a Highland door style', 'upperFinish'))
+  }
+  const trim = validateTrim(input.trim, issues)
   if (typeof input.preset !== 'string' || !PRESETS.has(input.preset)) {
     issues.push(issue('INVALID_SCHEMA', 'Layout preset is invalid', 'preset'))
   }
@@ -296,6 +346,7 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
       id: input.id as string,
       name: input.name as string,
       finish: input.finish as Finish,
+      ...(typeof input.upperFinish === 'string' && input.upperFinish !== input.finish ? { upperFinish: input.upperFinish as Finish } : {}),
       preset: input.preset as RoomPresetId,
       room: {
         ceilingHeightIn: (input.room as Layout['room']).ceilingHeightIn,
@@ -308,6 +359,7 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
       },
       walls: input.walls as Wall[],
       island: (input.island as Island | null) ?? null,
+      ...(trim && trim.length > 0 ? { trim } : {}),
     },
   }
 }
@@ -403,6 +455,10 @@ function checkProjectTextLengths(layout: Layout, index: number, issues: LayoutIs
       checkTextLength(item.label, `${prefix}.island.items`, 'Item label', issues)
     }
   }
+  for (const item of layout.trim ?? []) {
+    checkTextLength(item.id, `${prefix}.trim`, 'Trim id', issues)
+    checkTextLength(item.note, `${prefix}.trim`, 'Trim note', issues)
+  }
 }
 
 export function layoutSkuCodes(layout: Layout): string[] {
@@ -412,6 +468,9 @@ export function layoutSkuCodes(layout: Layout): string[] {
   }
   if (layout.island?.enabled) {
     for (const item of layout.island.items) codes.push(item.stockSku ?? (item.sku.startsWith('CUT-') ? item.sku.slice(4) : item.sku))
+  }
+  for (const item of layout.trim ?? []) {
+    for (let i = 0; i < item.qty; i++) codes.push(item.sku)
   }
   return codes
 }

@@ -2,7 +2,8 @@ import { deflateSync, Inflate, strFromU8, strToU8 } from 'fflate'
 import { newId } from './ids'
 import { layoutWallGeometry } from './rooms'
 import { MAX_PROJECT_ROOMS, migrateLayoutToProject } from './project'
-import type { Finish, HouseProject, Island, IslandRotation, Layout, Opening, PlacedItem, RoomPresetId, Wall, WallRole } from './types'
+import type { Finish, HouseProject, Island, IslandRotation, Layout, Opening, PlacedItem, RoomPresetId, TrimItem, Wall, WallRole } from './types'
+import { MAX_TRIM_ITEMS } from './trimCatalog'
 import { validateLayout, validateProject, type LayoutIssue } from './validateLayout'
 
 export const SHARE_LAYOUT_VERSION = 'v1'
@@ -13,6 +14,7 @@ export const MAX_SHARE_INFLATED_BYTES = 131_072
 export const MAX_SHARE_WALLS = 12
 export const MAX_SHARE_ITEMS = 200
 export const MAX_SHARE_OPENINGS = 40
+export const MAX_SHARE_TRIM = MAX_TRIM_ITEMS
 export const MAX_SHARE_ROOMS = MAX_PROJECT_ROOMS
 export const MAX_PROJECT_SHARE_TOKEN_CHARS = 65_536
 export const MAX_PROJECT_SHARE_INFLATED_BYTES = 524_288
@@ -51,15 +53,18 @@ type WireWall = [string, number, WallRole, WireItem[], WireOpening[]]
 type WireIsland =
   | [string, number, number, number, number, WireItem[], 0 | 1]
   | [string, number, number, number, number, WireItem[], 0 | 1, IslandRotation]
+type WireTrim = [string, number, Finish] | [string, number, Finish, string]
 interface WireLayout {
   v: 1
   i: string
   n: string
   f: Finish
+  u?: Finish
   p: RoomPresetId
   r: [number, number, number, number, number, number, number]
   w: WireWall[]
   s: WireIsland | null
+  t?: WireTrim[]
 }
 
 function fail(code: ShareLinkError['code'], message: string, details?: string[]): { ok: false; error: ShareLinkError } {
@@ -154,8 +159,21 @@ function unpackOpening(raw: unknown): Opening | null {
   }
 }
 
+function packTrim(item: TrimItem): WireTrim {
+  return item.note ? [item.sku, item.qty, item.finish, item.note] : [item.sku, item.qty, item.finish]
+}
+
+function unpackTrim(raw: unknown): TrimItem | null {
+  if (!Array.isArray(raw) || raw.length < 3) return null
+  const [sku, qty, finish, note] = raw
+  if (typeof sku !== 'string' || typeof qty !== 'number' || typeof finish !== 'string') return null
+  const item: TrimItem = { id: newId('trim'), sku, qty, finish: finish as Finish }
+  if (typeof note === 'string' && note) item.note = note
+  return item
+}
+
 function packLayout(layout: Layout): WireLayout {
-  return {
+  const packed: WireLayout = {
     v: 1,
     i: layout.id,
     n: layout.name,
@@ -200,6 +218,9 @@ function packLayout(layout: Layout): WireLayout {
           ]
       : null,
   }
+  if (layout.upperFinish && layout.upperFinish !== layout.finish) packed.u = layout.upperFinish
+  if (layout.trim && layout.trim.length > 0) packed.t = layout.trim.map(packTrim)
+  return packed
 }
 
 function wireCounts(wire: Partial<WireLayout>): { walls: number; items: number; openings: number } | null {
@@ -273,6 +294,12 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
   if (counts.openings > MAX_SHARE_OPENINGS) {
     return { error: { code: 'LIMIT_EXCEEDED', message: `Layout cannot include more than ${MAX_SHARE_OPENINGS} openings` } }
   }
+  if (wire.t != null) {
+    if (!Array.isArray(wire.t)) return null
+    if (wire.t.length > MAX_SHARE_TRIM) {
+      return { error: { code: 'LIMIT_EXCEEDED', message: `Layout cannot include more than ${MAX_SHARE_TRIM} trim items` } }
+    }
+  }
 
   const walls: Wall[] = []
   for (const row of wire.w) {
@@ -337,11 +364,20 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
       ...(island.rotationDeg ? { rotationDeg: island.rotationDeg } : {}),
     }
   }
+  const trim: TrimItem[] = []
+  if (Array.isArray(wire.t)) {
+    for (const row of wire.t) {
+      const item = unpackTrim(row)
+      if (!item) return null
+      trim.push(item)
+    }
+  }
   return {
     version: 1,
     id: typeof wire.i === 'string' && wire.i ? wire.i : newId('layout'),
     name: wire.n,
     finish: wire.f as Finish,
+    ...(typeof wire.u === 'string' ? { upperFinish: wire.u as Finish } : {}),
     preset: wire.p as RoomPresetId,
     room: {
       ceilingHeightIn: wire.r[0],
@@ -354,7 +390,13 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
     },
     walls: geo.walls,
     island: geo.island,
+    ...(trim.length > 0 ? { trim } : {}),
   }
+}
+
+export function shareLinkExceedsCap(urlOrToken: string): boolean {
+  const token = extractLayoutToken(urlOrToken)
+  return !token || token.length > MAX_PROJECT_SHARE_TOKEN_CHARS
 }
 
 export function extractLayoutToken(input: string): string | null {

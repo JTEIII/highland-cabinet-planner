@@ -133,7 +133,7 @@ describe('whole-house order list', () => {
     expect(white?.roomBreakdown).toBe('Kitchen (1), Laundry Room (1)')
     expect(blue?.qty).toBe(1)
     expect(blue?.rooms).toEqual(['Bath Vanity'])
-    expect(projectBomToCsv(rows).split('\n')[0]).toBe('Finish,SKU,Qty,Category,Description,Width,Height,Depth,Rooms,Notes')
+    expect(projectBomToCsv(rows).split('\n')[0]).toBe('Finish,Portal SKU,Catalog SKU,Qty,Category,Description,Width,Height,Depth,Rooms,Notes')
   })
 
   it('keeps room names that contain a comma in the whole-house breakdown', () => {
@@ -173,13 +173,13 @@ describe('whole-house order list', () => {
     const current = orderListCsv('room', project, room)
     expect(current.filename).toBe('Example House-Laundry Room-current-room-bom.csv')
     expect(orderListCsv('room', { ...project, name: room.name }, room).filename).toBe('Laundry Room-current-room-bom.csv')
-    expect(current.csv.split('\n')[0]).toBe('SKU,Qty,Category,Description,Width_in,Height_in,Depth_in,Notes')
+    expect(current.csv.split('\n')[0]).toBe('Finish,Portal SKU,Catalog SKU,Qty,Category,Description,Width,Height,Depth,Rooms,Notes')
     expect(current.csv).toContain('B24')
     expect(current.csv).not.toContain('B30')
 
     const house = orderListCsv('house', project, room)
     expect(house.filename).toBe('Example House-whole-house-bom.csv')
-    expect(house.csv.split('\n')[0]).toBe('Finish,SKU,Qty,Category,Description,Width,Height,Depth,Rooms,Notes')
+    expect(house.csv.split('\n')[0]).toBe('Finish,Portal SKU,Catalog SKU,Qty,Category,Description,Width,Height,Depth,Rooms,Notes')
     expect(house.csv).toContain('B24')
     expect(house.csv).toContain('B30')
   })

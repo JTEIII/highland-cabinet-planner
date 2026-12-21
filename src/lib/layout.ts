@@ -199,7 +199,8 @@ export function setItemOffset(layout: Layout, wallId: string, itemId: string, of
 export function setCustomFillerWidth(layout: Layout, wallId: string, itemId: string, cutWidthIn: number): Layout {
   return mapHostItems(layout, wallId, (item) => {
     if (item.id !== itemId) return item
-    const spec = customFillerSpec(cutWidthIn, item.run, layout.room.upperHeightIn)
+    const tall = Boolean(item.stockSku?.startsWith('TF') || item.sku.includes('TF') || item.heightIn >= 84)
+    const spec = customFillerSpec(cutWidthIn, item.run, layout.room.upperHeightIn, tall)
     return {
       ...item,
       sku: spec.sku,
@@ -291,7 +292,7 @@ export function switchUpperHeight(layout: Layout, upperHeightIn: UpperHeight): L
       ...wall,
       items: wall.items.map((item) => {
         const catalog = getSku(item.stockSku ?? item.sku)
-        if (item.stockSku?.startsWith('WF') || item.sku.startsWith('WF')) {
+        if (item.run === 'upper' && (item.stockSku?.startsWith('WF') || item.sku.startsWith('WF'))) {
           const stock = (item.stockSku ?? item.sku).replace(/WF([36])(30|36|42)/, `WF$1${upperHeightIn}`)
           return {
             ...item,

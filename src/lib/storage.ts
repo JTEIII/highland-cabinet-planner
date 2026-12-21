@@ -12,7 +12,10 @@ const PROJECT_ACTIVE_KEY = 'highland-project-active-v2'
 const PROJECT_BACKUP_KEY = 'highland-project-prelink-backup-v2'
 
 export function layoutHasWork(layout: Layout): boolean {
-  return layout.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0) || Boolean(layout.island?.items.length)
+  return layout.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0)
+    || Boolean(layout.island?.items.length)
+    || Boolean(layout.trim?.length)
+    || Boolean(layout.upperFinish && layout.upperFinish !== layout.finish)
 }
 
 export function projectHasWork(project: HouseProject): boolean {
@@ -56,12 +59,19 @@ function clampLayoutText(raw: unknown): unknown {
   const island = isRecord(raw.island)
     ? { ...raw.island, name: clampText(raw.island.name), items: clampItems(raw.island.items) }
     : raw.island
+  const trim = Array.isArray(raw.trim)
+    ? raw.trim.map((item) => {
+        if (!isRecord(item)) return item
+        return { ...item, id: clampText(item.id), note: clampText(item.note) }
+      })
+    : raw.trim
   return {
     ...raw,
     id: clampText(raw.id),
     name: clampText(raw.name),
     walls,
     island,
+    trim,
   }
 }
 

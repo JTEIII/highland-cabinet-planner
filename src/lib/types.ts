@@ -145,15 +145,26 @@ export interface RoomSettings {
   toeKickIn: number
 }
 
+export interface TrimItem {
+  id: string
+  sku: string
+  qty: number
+  finish: Finish
+  note?: string
+}
+
 export interface Layout {
   version: 1
   id: string
   name: string
   finish: Finish
+  /** Upper-cabinet finish. Omitted or equal to finish means uppers match lowers. */
+  upperFinish?: Finish
   preset: RoomPresetId
   room: RoomSettings
   walls: Wall[]
   island: Island | null
+  trim?: TrimItem[]
 }
 
 export interface HouseProject {
@@ -214,6 +225,8 @@ export interface ProjectBomRow extends BomRow {
   finish: Finish
   rooms: string[]
   roomBreakdown: string
+  portalSku: string
+  catalogSku: string
 }
 
 export interface Selection {

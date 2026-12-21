@@ -1,4 +1,4 @@
-import { applianceBom, buildBom, buildProjectBom, highlandOrderBom } from './bom'
+import { applianceBom, buildBom, buildProjectBom, buildRoomBom } from './bom'
 import { APPLIANCE_CODES, getSku } from './catalog'
 import { collectWarnings } from './collisions'
 import { activeRoom, migrateLayoutToProject } from './project'
@@ -25,6 +25,7 @@ export interface DarrylRoomSummary {
   id: string
   name: string
   finish: string
+  upperFinish?: string
   preset: string
   wallSummary: DarrylWallSummary[]
 }
@@ -50,7 +51,7 @@ export interface DarrylDecodeSuccess {
   shape: string
   walls: { name: string; lengthIn: number; role: string }[]
   warnings: string[]
-  partsList: { sku: string; qty: number; description: string; finish?: string; rooms?: string }[]
+  partsList: { sku: string; qty: number; description: string; finish?: string; rooms?: string; portalSku?: string }[]
   appliances: { sku: string; qty: number; description: string }[]
   layout: Layout
   project?: HouseProject
@@ -91,6 +92,7 @@ function roomSummaries(project: HouseProject): DarrylRoomSummary[] {
     id: room.id,
     name: room.name,
     finish: room.finish,
+    ...(room.upperFinish ? { upperFinish: room.upperFinish } : {}),
     preset: room.preset,
     wallSummary: wallSummaryOf(room),
   }))
@@ -243,7 +245,7 @@ export function decodeDarrylLayout(input: string): DarrylDecodeResult {
       shape: 'multi-room',
       walls: layout.walls.map((wall) => ({ name: wall.name, lengthIn: wall.lengthIn, role: wall.role })),
       warnings: warningMessages(warnings),
-      partsList: bom.map((row) => ({ sku: row.sku, qty: row.qty, description: row.description, finish: row.finish, rooms: row.roomBreakdown })),
+      partsList: bom.map((row) => ({ sku: row.sku, qty: row.qty, description: row.description, finish: row.finish, rooms: row.roomBreakdown, portalSku: row.portalSku })),
       appliances: project.rooms.flatMap((room) => applianceBom(buildBom(room)).map((row) => ({ sku: row.sku, qty: row.qty, description: row.description }))),
       layout,
       project,
@@ -254,6 +256,7 @@ export function decodeDarrylLayout(input: string): DarrylDecodeResult {
     }
   }
   const bom = buildBom(layout)
+  const order = buildRoomBom(layout)
   return {
     ok: true,
     projectName: layout.name,
@@ -261,7 +264,7 @@ export function decodeDarrylLayout(input: string): DarrylDecodeResult {
     shape: shapeOf(layout),
     walls: layout.walls.map((wall) => ({ name: wall.name, lengthIn: wall.lengthIn, role: wall.role })),
     warnings: warningMessages(warnings),
-    partsList: highlandOrderBom(bom).map((row) => ({ sku: row.sku, qty: row.qty, description: row.description })),
+    partsList: order.map((row) => ({ sku: row.sku, qty: row.qty, description: row.description, finish: row.finish, portalSku: row.portalSku })),
     appliances: applianceBom(bom).map((row) => ({ sku: row.sku, qty: row.qty, description: row.description })),
     layout,
     project: migrateLayoutToProject(layout),
@@ -275,6 +278,8 @@ export function darrylSchemaExample(): Layout {
     ...sample,
     id: 'layout-example-l-shape',
     name: 'Example L-Shape Kitchen',
+    upperFinish: 'Shaker Grey',
+    trim: [{ id: 'trim-1', sku: 'TK8', qty: 2, finish: 'Shaker White', note: 'Base toe kick' }],
     walls: sample.walls.map((wall, wallIndex) => ({
       ...wall,
       id: `wall-${wallIndex + 1}`,
