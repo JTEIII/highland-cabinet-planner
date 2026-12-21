@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { ElevationView } from './components/ElevationView'
 import { InchField } from './components/InchField'
 import { PlanView } from './components/PlanView'
-import { applianceBom, bathFixtureBom, bomToTsv, buildBom, buildProjectBom, highlandOrderBom, orderListCsv, projectBomToTsv } from './lib/bom'
+import { Step4Order } from './components/Step4Order'
+import { applianceBom, bathFixtureBom, buildBom, buildProjectBom } from './lib/bom'
+import { finishCode, upperFinishOf } from './lib/finishes'
 import { skuDimsLabel } from './lib/catalog'
 import { collectWarnings } from './lib/collisions'
 import { fillerCapNotice, STANDARD_FILLER_SKUS } from './lib/fillers'
@@ -46,17 +48,17 @@ import {
   renameProject,
   renameRoomInProject,
   replaceActiveRoomLayout,
-  roomCabinetCount,
   roomHasUpperItems,
   setActiveRoom,
   setRoomFinish,
+  setRoomUpperFinish,
   uniqueRoomName,
   updateActiveRoom,
   type AddRoomKind,
 } from './lib/project'
 import { createLayoutFromPreset, renameWall, rotateIsland, setIslandPosition, setIslandSize, setWallLength } from './lib/rooms'
 import { createSampleLShape } from './lib/sample'
-import { buildProjectShareUrl, decodeProjectFromUrlOrToken } from './lib/shareLink'
+import { buildProjectShareUrl, decodeProjectFromUrlOrToken, shareLinkExceedsCap } from './lib/shareLink'
 import {
   autosaveProject,
   clearPreLinkBackup,
@@ -286,9 +288,7 @@ export default function App() {
   const warnings = useMemo(() => collectWarnings(layout), [layout])
   const blocking = warnings.filter((w) => w.severity !== 'info')
   const bom = useMemo(() => buildBom(layout), [layout])
-  const orderBom = useMemo(() => highlandOrderBom(bom), [bom])
   const projectBom = useMemo(() => buildProjectBom(project), [project])
-  const showHouseOrder = project.rooms.length > 1 && orderScope === 'house'
   const applianceRows = useMemo(() => applianceBom(bom), [bom])
   const fixtureRows = useMemo(() => bathFixtureBom(bom), [bom])
   const lowerMath = activeWall ? runMath(layout, activeWall, 'lower') : null
@@ -374,6 +374,10 @@ export default function App() {
       url = buildProjectShareUrl(project, `${window.location.origin}${window.location.pathname}`)
     } catch {
       setCopyError('Could not copy share link: Could not build a share link for this layout.')
+      return
+    }
+    if (shareLinkExceedsCap(url)) {
+      setCopyError('Could not copy share link: layout is too large for a share link.')
       return
     }
     try {
@@ -768,7 +772,7 @@ export default function App() {
             Menu
           </button>
           {menuOpen && (
-            <div className="menu" role="menu">
+            <div className="menu menu-dropdown" role="menu">
               <button type="button" onClick={() => { saveProject(project); setSaved(listSavedLayouts()); setMenuOpen(false) }}>Save</button>
               <button type="button" onClick={() => downloadText(`${project.name || 'house'}.json`, exportProjectJson(project))}>Export JSON</button>
               <button type="button" onClick={() => fileRef.current?.click()}>Load JSON</button>
@@ -866,7 +870,8 @@ export default function App() {
               onClick={() => switchRoom(room.id)}
             >
               {room.name}
-              {room.finish !== project.defaultFinish && <span className="room-tab-badge">{DOOR_STYLES.find((style) => style.finish === room.finish)?.code ?? room.finish}</span>}
+              {room.finish !== project.defaultFinish && <span className="room-tab-badge">{finishCode(room.finish)}</span>}
+              {upperFinishOf(room) !== room.finish && <span className="room-tab-badge">{finishCode(upperFinishOf(room))} up</span>}
             </button>
           ))}
         </div>
@@ -952,8 +957,19 @@ export default function App() {
             <label className="field"><span>House project</span><input value={project.name} maxLength={120} onChange={(e) => setProject(renameProject(project, e.target.value))} /></label>
             <label className="field"><span>Room name</span><input value={layout.name} maxLength={120} onChange={(e) => setProject(renameRoomInProject(project, layout.id, e.target.value))} /></label>
             <label className="field">
-              <span>Door style</span>
+              <span>Lowers & island finish</span>
               <select value={layout.finish} onChange={(e) => setProject(setRoomFinish(project, layout.id, e.target.value as Finish))}>
+                {DOOR_STYLES.map((style) => <option key={style.code} value={style.finish}>{style.code} · {style.finish}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Uppers finish</span>
+              <select
+                data-testid="upper-finish"
+                value={layout.upperFinish && layout.upperFinish !== layout.finish ? layout.upperFinish : ''}
+                onChange={(e) => setProject(setRoomUpperFinish(project, layout.id, e.target.value ? e.target.value as Finish : null))}
+              >
+                <option value="">Same as lowers</option>
                 {DOOR_STYLES.map((style) => <option key={style.code} value={style.finish}>{style.code} · {style.finish}</option>)}
               </select>
             </label>
@@ -1087,6 +1103,10 @@ export default function App() {
           <div className="panel">
             <h2>Cabinets & Fillers</h2>
             <p className="lead">Drag from the tray onto a wall, or tap an item to place it in the next open run.</p>
+            <p className="finish-badges" data-testid="step3-finishes">
+              <span className="finish-badge">Lowers {finishCode(layout.finish)}</span>
+              <span className="finish-badge">Uppers {finishCode(upperFinishOf(layout))}</span>
+            </p>
             <div className="wall-row">
               {layout.walls.map((w) => (
                 <button key={w.id} type="button" className={!islandSelected && w.id === wall?.id ? 'active' : ''} onClick={() => { setWallId(w.id); setSelected(null) }}>{w.name}</button>
@@ -1274,70 +1294,18 @@ export default function App() {
             </div>
             )}
           </div>
-          <div className="panel parts-panel" data-testid="parts-list">
-            <div className="parts-head">
-              <h2>{showHouseOrder ? 'Whole-House Order List (All Rooms)' : 'Ready-to-Order Highland SKU + Filler List'}</h2>
-              <div className="choice-row">
-                {project.rooms.length > 1 && (
-                  <>
-                    <button type="button" className={orderScope === 'house' ? 'active' : ''} onClick={() => setOrderScope('house')}>Whole House (Combined)</button>
-                    <button type="button" className={orderScope === 'room' ? 'active' : ''} onClick={() => setOrderScope('room')}>Current Room Only</button>
-                  </>
-                )}
-                <button type="button" onClick={() => navigator.clipboard.writeText(showHouseOrder ? projectBomToTsv(projectBom) : bomToTsv(orderBom))}>Copy for Material Order</button>
-                <button type="button" onClick={() => {
-                  const exported = orderListCsv(showHouseOrder ? 'house' : 'room', project, layout)
-                  downloadText(exported.filename, exported.csv, 'text/csv')
-                }}>Download CSV</button>
-                <button type="button" onClick={() => downloadText(`${project.name || 'highland'}-project.json`, exportProjectJson(project))}>Download Layout JSON</button>
-              </div>
-            </div>
-            {project.rooms.length > 1 && (
-              <ul className="room-summary" data-testid="room-summary">
-                {project.rooms.map((room) => (
-                  <li key={room.id}>{room.name} · {room.finish} · {roomCabinetCount(room)} {roomCabinetCount(room) === 1 ? 'cabinet' : 'cabinets'}</li>
-                ))}
-              </ul>
-            )}
-            <p className="muted">{showHouseOrder ? project.name : layout.name} · {DOOR_STYLES.find((s) => s.finish === (showHouseOrder ? project.defaultFinish : layout.finish))?.code} · {showHouseOrder ? project.defaultFinish : layout.finish}</p>
-            {!showHouseOrder && layout.island?.enabled && (
-              <p className="muted">Island {formatInches(layout.island.widthIn)} × {formatInches(layout.island.depthIn)} · {islandOrientationLabel(layout.island)}</p>
-            )}
-            <div className="table-wrap">
-              <table>
-                <thead><tr>{showHouseOrder && <th>Finish</th>}<th>SKU</th><th>Qty</th><th>Category</th><th>Description</th><th>W × H × D</th>{showHouseOrder && <th>Rooms</th>}<th>Notes</th></tr></thead>
-                <tbody>
-                  {showHouseOrder ? projectBom.map((row) => (
-                    <tr key={`${row.finish}-${row.sku}-${row.notes.join()}`}>
-                      <td>{row.finish}</td>
-                      <td>{row.sku}</td><td>{row.qty}</td><td>{row.category}</td><td>{row.description}</td>
-                      <td>{row.widthIn ?? '—'} × {row.heightIn ?? '—'} × {row.depthIn ?? '—'}</td>
-                      <td>{row.roomBreakdown}</td>
-                      <td>{row.notes.join('; ')}</td>
-                    </tr>
-                  )) : orderBom.map((row) => (
-                    <tr key={`${row.sku}-${row.notes.join()}`}>
-                      <td>{row.sku}</td><td>{row.qty}</td><td>{row.category}</td><td>{row.description}</td>
-                      <td>{row.widthIn ?? '—'} × {row.heightIn ?? '—'} × {row.depthIn ?? '—'}</td>
-                      <td>{row.notes.join('; ')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {applianceRows.length > 0 && (
-              <div className="appliance-list">
-                <h3>Appliances (not Highland SKUs)</h3>
-                <ul>{applianceRows.map((row) => <li key={row.sku}>{row.sku} × {row.qty} · {row.description}</li>)}</ul>
-              </div>
-            )}
-            {fixtureRows.length > 0 && (
-              <div className="appliance-list">
-                <h3>Bath fixtures (not Highland SKUs)</h3>
-                <ul>{fixtureRows.map((row) => <li key={row.sku}>{row.sku} × {row.qty} · {row.description}</li>)}</ul>
-              </div>
-            )}
-          </div>
+          <Step4Order
+            project={project}
+            layout={layout}
+            orderScope={orderScope}
+            onOrderScope={setOrderScope}
+            onTrimChange={(roomId, trim) => setProject({
+              ...project,
+              rooms: project.rooms.map((room) => (room.id === roomId ? { ...room, trim: trim.length > 0 ? trim : undefined } : room)),
+            })}
+            applianceRows={applianceRows}
+            fixtureRows={fixtureRows}
+          />
         </section>
       )}
 
@@ -1352,7 +1320,7 @@ export default function App() {
         {project.rooms.map((room) => (
           <div key={room.id} className="print-room">
             <h2>{room.name}</h2>
-            <p>{DOOR_STYLES.find((s) => s.finish === room.finish)?.code} · {room.finish} · Ceiling {formatInches(room.room.ceilingHeightIn)} · Uppers {formatInches(room.room.upperHeightIn)}</p>
+            <p>{finishCode(room.finish)} · {room.finish}{upperFinishOf(room) !== room.finish ? ` · Uppers ${finishCode(upperFinishOf(room))} · ${upperFinishOf(room)}` : ''} · Ceiling {formatInches(room.room.ceilingHeightIn)} · Uppers {formatInches(room.room.upperHeightIn)}</p>
             <div className="print-card">
               <h2>Top-Down · Base</h2>
               <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" />
@@ -1381,10 +1349,10 @@ export default function App() {
         <div className="print-card">
         <h2>Whole-house parts & filler cut list</h2>
         <table>
-          <thead><tr><th>Finish</th><th>SKU</th><th>Qty</th><th>Rooms</th><th>Notes</th></tr></thead>
+          <thead><tr><th>Finish</th><th>Portal SKU</th><th>Catalog SKU</th><th>Qty</th><th>Rooms</th><th>Notes</th></tr></thead>
           <tbody>
             {projectBom.map((row) => (
-              <tr key={`p-${row.finish}-${row.sku}-${row.notes.join()}`}><td>{row.finish}</td><td>{row.sku}</td><td>{row.qty}</td><td>{row.roomBreakdown}</td><td>{row.notes.join('; ') || row.description}</td></tr>
+              <tr key={`p-${row.finish}-${row.portalSku}-${row.notes.join()}`}><td>{row.finish}</td><td>{row.portalSku}</td><td>{row.catalogSku}</td><td>{row.qty}</td><td>{row.roomBreakdown}</td><td>{row.notes.join('; ') || row.description}</td></tr>
             ))}
           </tbody>
         </table>
