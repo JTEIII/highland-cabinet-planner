@@ -51,6 +51,10 @@ export type RoomPresetId =
   | 'galley'
   | 'kitchen-island'
   | 'bath-vanity'
+  | 'laundry'
+  | 'hallway'
+  | 'bar-area'
+  | 'custom'
 
 export type WallRole =
   | 'north'
@@ -146,10 +150,19 @@ export interface Layout {
   id: string
   name: string
   finish: Finish
-  preset: RoomPresetId | 'custom'
+  preset: RoomPresetId
   room: RoomSettings
   walls: Wall[]
   island: Island | null
+}
+
+export interface HouseProject {
+  version: 2
+  id: string
+  name: string
+  defaultFinish: Finish
+  rooms: Layout[]
+  activeRoomId: string
 }
 
 export interface SavedLayoutIndex {
@@ -195,6 +208,12 @@ export interface BomRow {
   heightIn: number | null
   depthIn: number | null
   notes: string[]
+}
+
+export interface ProjectBomRow extends BomRow {
+  finish: Finish
+  rooms: string[]
+  roomBreakdown: string
 }
 
 export interface Selection {

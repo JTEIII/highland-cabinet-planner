@@ -1,20 +1,46 @@
-import { applianceBom, buildBom, highlandOrderBom } from './bom'
+import { applianceBom, buildBom, buildProjectBom, highlandOrderBom } from './bom'
 import { APPLIANCE_CODES, getSku } from './catalog'
 import { collectWarnings } from './collisions'
+import { activeRoom, migrateLayoutToProject } from './project'
 import { DEFAULT_ROOM } from './rooms'
 import { createSampleLShape } from './sample'
-import { buildShareUrl, decodeLayoutFromUrlOrToken, DEFAULT_SHARE_BASE_URL } from './shareLink'
-import type { Layout, LayoutWarning } from './types'
-import { layoutSkuCodes, validateLayout, type LayoutIssue } from './validateLayout'
+import {
+  buildProjectShareUrl,
+  buildShareUrl,
+  decodeProjectFromUrlOrToken,
+  DEFAULT_SHARE_BASE_URL,
+  extractLayoutToken,
+} from './shareLink'
+import type { HouseProject, Layout, LayoutWarning } from './types'
+import { layoutSkuCodes, validateLayout, validateProject, type LayoutIssue } from './validateLayout'
+
+export interface DarrylWallSummary {
+  name: string
+  lengthIn: number
+  itemCount: number
+  openingCount: number
+}
+
+export interface DarrylRoomSummary {
+  id: string
+  name: string
+  finish: string
+  preset: string
+  wallSummary: DarrylWallSummary[]
+}
 
 export interface DarrylEncodeSuccess {
   ok: true
   url: string
   urlLength: number
   warnings: string[]
-  wallSummary: { name: string; lengthIn: number; itemCount: number; openingCount: number }[]
+  wallSummary: DarrylWallSummary[]
   skuCount: number
   applianceCount: number
+  roomCount?: number
+  activeRoomId?: string
+  activeRoomName?: string
+  rooms?: DarrylRoomSummary[]
 }
 
 export interface DarrylDecodeSuccess {
@@ -24,9 +50,14 @@ export interface DarrylDecodeSuccess {
   shape: string
   walls: { name: string; lengthIn: number; role: string }[]
   warnings: string[]
-  partsList: { sku: string; qty: number; description: string }[]
+  partsList: { sku: string; qty: number; description: string; finish?: string; rooms?: string }[]
   appliances: { sku: string; qty: number; description: string }[]
   layout: Layout
+  project?: HouseProject
+  version: 1 | 2
+  activeRoomId?: string
+  activeRoomName?: string
+  rooms?: DarrylRoomSummary[]
 }
 
 export interface DarrylFailure {
@@ -44,6 +75,25 @@ function warningMessages(warnings: LayoutWarning[]): string[] {
 
 function collisionErrors(warnings: LayoutWarning[]): string[] {
   return warnings.filter((row) => row.severity === 'error').map((row) => row.message)
+}
+
+function wallSummaryOf(layout: Layout): DarrylWallSummary[] {
+  return layout.walls.map((wall) => ({
+    name: wall.name,
+    lengthIn: wall.lengthIn,
+    itemCount: wall.items.length,
+    openingCount: wall.openings.length,
+  }))
+}
+
+function roomSummaries(project: HouseProject): DarrylRoomSummary[] {
+  return project.rooms.map((room) => ({
+    id: room.id,
+    name: room.name,
+    finish: room.finish,
+    preset: room.preset,
+    wallSummary: wallSummaryOf(room),
+  }))
 }
 
 function countAppliances(layout: Layout): number {
@@ -70,10 +120,85 @@ function shapeOf(layout: Layout): string {
 }
 
 function roomTypeOf(layout: Layout): string {
-  return layout.preset === 'bath-vanity' ? 'bath' : 'kitchen'
+  if (layout.preset === 'bath-vanity') return 'bath'
+  if (layout.preset === 'laundry') return 'laundry'
+  if (layout.preset === 'hallway') return 'hallway'
+  if (layout.preset === 'bar-area') return 'bar'
+  if (layout.preset === 'custom') return 'custom'
+  return 'kitchen'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function looksLikeProject(input: unknown): boolean {
+  if (!isRecord(input)) return false
+  if (input.version === 2) return true
+  return Array.isArray(input.rooms) && !Array.isArray(input.walls)
+}
+
+function projectFromDarrylInput(input: Record<string, unknown>): unknown {
+  if (input.version === 2) return input
+  const rooms = Array.isArray(input.rooms) ? input.rooms : []
+  const finish = typeof input.finish === 'string' ? input.finish : typeof input.defaultFinish === 'string' ? input.defaultFinish : 'Shaker White'
+  const normalizedRooms = rooms.map((room, index) => {
+    if (!isRecord(room)) return room
+      return {
+      ...room,
+      version: 1,
+      finish: typeof room.finish === 'string' ? room.finish : finish,
+      name: typeof room.name === 'string' ? room.name : `Room ${index + 1}`,
+      island: room.island === undefined ? null : room.island,
+    }
+  })
+  const firstId = isRecord(normalizedRooms[0]) && typeof normalizedRooms[0].id === 'string' ? normalizedRooms[0].id : 'room-1'
+  return {
+    version: 2,
+    id: typeof input.id === 'string' && input.id ? input.id : 'project-darryl',
+    name: typeof input.name === 'string' ? input.name : 'House Project',
+    defaultFinish: finish,
+    rooms: normalizedRooms,
+    activeRoomId: typeof input.activeRoomId === 'string' ? input.activeRoomId : firstId,
+  }
+}
+
+function encodeValidatedProject(project: HouseProject, baseUrl: string): DarrylEncodeResult {
+  const warnings = project.rooms.flatMap((room) => collectWarnings(room).map((warning) => ({ room, warning })))
+  const errors = warnings.filter((row) => row.warning.severity === 'error').map((row) => `${row.room.name}: ${row.warning.message}`)
+  if (errors.length > 0) {
+    return { ok: false, error: 'Layout failed collision, clearance, or bounds checks', details: errors }
+  }
+  const url = buildProjectShareUrl(project, baseUrl)
+  const layout = activeRoom(project)
+  return {
+    ok: true,
+    url,
+    urlLength: url.length,
+    warnings: warnings.filter((row) => row.warning.severity !== 'info').map((row) => `${row.room.name}: ${row.warning.message}`),
+    wallSummary: wallSummaryOf(layout),
+    skuCount: project.rooms.reduce((sum, room) => sum + highlandSkuCount(room), 0),
+    applianceCount: project.rooms.reduce((sum, room) => sum + countAppliances(room), 0),
+    roomCount: project.rooms.length,
+    activeRoomId: layout.id,
+    activeRoomName: layout.name,
+    rooms: roomSummaries(project),
+  }
 }
 
 export function encodeDarrylLayout(input: unknown, baseUrl: string = DEFAULT_SHARE_BASE_URL): DarrylEncodeResult {
+  if (looksLikeProject(input) && isRecord(input)) {
+    const checked = validateProject(projectFromDarrylInput(input))
+    if (!checked.ok) {
+      return {
+        ok: false,
+        error: checked.issues[0]?.message ?? 'Project failed validation',
+        details: checked.issues.map((row: LayoutIssue) => row.message),
+      }
+    }
+    return encodeValidatedProject(checked.project, baseUrl)
+  }
+
   const checked = validateLayout(input)
   if (!checked.ok) {
     return {
@@ -93,34 +218,54 @@ export function encodeDarrylLayout(input: unknown, baseUrl: string = DEFAULT_SHA
     url,
     urlLength: url.length,
     warnings: warningMessages(warnings),
-    wallSummary: checked.layout.walls.map((wall) => ({
-      name: wall.name,
-      lengthIn: wall.lengthIn,
-      itemCount: wall.items.length,
-      openingCount: wall.openings.length,
-    })),
+    wallSummary: wallSummaryOf(checked.layout),
     skuCount: highlandSkuCount(checked.layout),
     applianceCount: countAppliances(checked.layout),
   }
 }
 
 export function decodeDarrylLayout(input: string): DarrylDecodeResult {
-  const decoded = decodeLayoutFromUrlOrToken(input)
+  const decoded = decodeProjectFromUrlOrToken(input)
   if (!decoded.ok) {
     return { ok: false, error: decoded.error.message, details: decoded.error.details }
   }
-  const warnings = collectWarnings(decoded.layout)
-  const bom = buildBom(decoded.layout)
+  const project = decoded.project
+  const layout = activeRoom(project)
+  const warnings = project.rooms.flatMap((room) => collectWarnings(room))
+  const token = extractLayoutToken(input)
+  const multi = Boolean(token?.startsWith('v2.'))
+  if (multi) {
+    const bom = buildProjectBom(project)
+    return {
+      ok: true,
+      projectName: project.name,
+      roomType: 'house',
+      shape: 'multi-room',
+      walls: layout.walls.map((wall) => ({ name: wall.name, lengthIn: wall.lengthIn, role: wall.role })),
+      warnings: warningMessages(warnings),
+      partsList: bom.map((row) => ({ sku: row.sku, qty: row.qty, description: row.description, finish: row.finish, rooms: row.roomBreakdown })),
+      appliances: project.rooms.flatMap((room) => applianceBom(buildBom(room)).map((row) => ({ sku: row.sku, qty: row.qty, description: row.description }))),
+      layout,
+      project,
+      version: 2,
+      activeRoomId: layout.id,
+      activeRoomName: layout.name,
+      rooms: roomSummaries(project),
+    }
+  }
+  const bom = buildBom(layout)
   return {
     ok: true,
-    projectName: decoded.layout.name,
-    roomType: roomTypeOf(decoded.layout),
-    shape: shapeOf(decoded.layout),
-    walls: decoded.layout.walls.map((wall) => ({ name: wall.name, lengthIn: wall.lengthIn, role: wall.role })),
+    projectName: layout.name,
+    roomType: roomTypeOf(layout),
+    shape: shapeOf(layout),
+    walls: layout.walls.map((wall) => ({ name: wall.name, lengthIn: wall.lengthIn, role: wall.role })),
     warnings: warningMessages(warnings),
     partsList: highlandOrderBom(bom).map((row) => ({ sku: row.sku, qty: row.qty, description: row.description })),
     appliances: applianceBom(bom).map((row) => ({ sku: row.sku, qty: row.qty, description: row.description })),
-    layout: decoded.layout,
+    layout,
+    project: migrateLayoutToProject(layout),
+    version: 1,
   }
 }
 

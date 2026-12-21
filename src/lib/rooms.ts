@@ -18,6 +18,10 @@ export const ROOM_PRESETS: { id: RoomPresetId; label: string }[] = [
   { id: 'galley', label: 'Galley' },
   { id: 'kitchen-island', label: 'Kitchen + Island' },
   { id: 'bath-vanity', label: 'Bath Vanity' },
+  { id: 'laundry', label: 'Laundry Room' },
+  { id: 'hallway', label: 'Hallway' },
+  { id: 'bar-area', label: 'Bar Area' },
+  { id: 'custom', label: 'Custom Room' },
 ]
 
 interface WallSeed {
@@ -103,7 +107,20 @@ export function seedsForPreset(preset: RoomPresetId): { walls: WallSeed[]; islan
         island: false,
         room: { upperHeightIn: 30 },
       }
+    case 'laundry':
+      return { walls: [{ name: 'Wall A', lengthIn: 96, role: 'north' }], island: false }
+    case 'hallway':
+      return { walls: [{ name: 'Wall A', lengthIn: 72, role: 'north' }], island: false }
+    case 'bar-area':
+      return { walls: [{ name: 'Wall A', lengthIn: 96, role: 'north' }], island: false }
+    case 'custom':
+      return { walls: [{ name: 'Wall A', lengthIn: 120, role: 'north' }], island: false }
   }
+}
+
+export function hasFourCardinalWalls(walls: Wall[]): boolean {
+  const roles = new Set(walls.map((wall) => wall.role))
+  return roles.has('north') && roles.has('south') && roles.has('east') && roles.has('west')
 }
 
 function setPose(wall: Wall, originX: number, originY: number, dirX: number, dirY: number, inwardX: number, inwardY: number): Wall {
@@ -181,10 +198,8 @@ function centerIslandInRoom(walls: Wall[], island: Island): Island {
   }
 }
 
-function syncBathOppositeWalls(layout: Layout, walls: Wall[], wallId: string, lengthIn: number): Wall[] {
-  if (layout.preset !== 'bath-vanity') return walls
-  const roles = new Set(walls.map((wall) => wall.role))
-  if (!roles.has('north') || !roles.has('south') || !roles.has('east') || !roles.has('west')) return walls
+function syncOppositeWalls(walls: Wall[], wallId: string, lengthIn: number): Wall[] {
+  if (!hasFourCardinalWalls(walls)) return walls
   const edited = walls.find((wall) => wall.id === wallId)
   if (!edited) return walls
   if (edited.role === 'north' || edited.role === 'south') {
@@ -230,8 +245,7 @@ export function renameWall(layout: Layout, wallId: string, name: string): Layout
 }
 
 export function setWallLength(layout: Layout, wallId: string, lengthIn: number): Layout {
-  const walls = syncBathOppositeWalls(
-    layout,
+  const walls = syncOppositeWalls(
     layout.walls.map((w) => (w.id === wallId ? { ...w, lengthIn } : w)),
     wallId,
     lengthIn,

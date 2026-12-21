@@ -43,6 +43,7 @@ button.sku-row:focus span, button.sku-row:focus em { color: var(--ink); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .app { max-width: 1280px; margin: 0 auto; padding: 10px 12px 128px; display: grid; gap: 10px; }
+.app > * { min-width: 0; max-width: 100%; }
 .topbar, .panel, .view-card, .mathbar, .stepper {
   background: var(--card);
   border: 1px solid var(--line);
@@ -77,8 +78,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   border-radius: 8px;
 }
 .eyebrow { margin: 0; color: var(--muted); font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; }
-h1, h2, h3 { margin: 0 0 8px; }
+h1, h2, h3 { margin: 0 0 8px; overflow-wrap: anywhere; }
 h1 { font-size: 1.45rem; }
+.lead, .muted, p, li { overflow-wrap: anywhere; }
 .lead { margin: 0 0 12px; color: var(--muted); }
 .menu-wrap { position: relative; }
 .menu {
@@ -122,12 +124,16 @@ h1 { font-size: 1.45rem; }
 .stepper button.active .step-num { background: #fff; color: var(--ink); }
 .step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shape-card { min-height: 74px; padding: 8px 6px; }
-.wall-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wall-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; min-width: 0; align-items: start; }
 .choice-row, .wall-row, .tool-row, .math-actions, .parts-head, .selected-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: end;
+}
+.wall-row button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .room-grid, .filler-grid {
   display: grid;
@@ -136,6 +142,7 @@ h1 { font-size: 1.45rem; }
   align-items: end;
   margin: 10px 0;
 }
+.room-grid > *, .filler-grid > * { min-width: 0; }
 .shape-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -166,19 +173,20 @@ h1 { font-size: 1.45rem; }
   border: 2px solid currentColor;
 }
 .field { display: grid; gap: 4px; font-size: 0.9rem; min-width: 0; }
+.field span { overflow-wrap: anywhere; }
 .field input, .field select {
   width: 100%;
   min-width: 0;
+  max-width: 100%;
   min-height: var(--tap);
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
 }
-.wall-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .mathbar { display: grid; gap: 8px; font-variant-numeric: tabular-nums; font-weight: 650; }
 .mathbar .over { color: var(--bad); }
-.views { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .views-stack { grid-template-columns: 1fr; }
 .view-card, .tray, .mathbar { scroll-margin-bottom: 112px; }
 .view-card-head {
@@ -187,8 +195,9 @@ h1 { font-size: 1.45rem; }
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+  min-width: 0;
 }
-.view-card-head h3 { margin: 0; }
+.view-card-head h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .zoom-bar { display: flex; gap: 4px; flex: 0 0 auto; }
 .zoom-bar button {
   min-width: 40px;
@@ -255,10 +264,63 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
 .svg-label.warn, .warn { fill: #b42318; color: #b42318; }
 .wall-hit, .elev-item, .opening-hit { cursor: pointer; }
 .plan-walk { pointer-events: none; }
+.room-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.room-tabs {
+  display: flex;
+  flex: 1 1 12rem;
+  min-width: 0;
+  gap: 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0 4px;
+}
+.room-tabs-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.room-tabs button {
+  flex: 0 0 auto;
+  max-width: min(18rem, 70vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.room-tab-badge {
+  font-size: 0.72rem;
+  font-weight: 650;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #efe4cc;
+  color: var(--ink);
+}
+.room-tabs button.active .room-tab-badge { background: #fff; }
+.add-room-panel h2 { margin-bottom: 8px; }
+.room-cap-hint {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: 0.82rem;
+  color: var(--muted, #5b6b73);
+  white-space: nowrap;
+}
+.room-summary { margin: 8px 0; padding-left: 18px; }
 .print-sheet { display: none; }
 
 @media (max-width: 980px) {
-  .views, .step1-grid { grid-template-columns: 1fr; }
+  .views, .step1-grid { grid-template-columns: minmax(0, 1fr); }
   .shape-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .view-card svg { max-height: 320px; }
   .outline-card svg { max-height: 240px; }
@@ -269,7 +331,7 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
   .parts-panel td { border: 0; padding: 2px 0; }
   .sku-row { grid-template-columns: 1fr; }
   .step-label { font-size: 0.82rem; white-space: normal; }
-  .wall-edit { grid-template-columns: 1fr; }
+  .wall-edit { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 430px) {

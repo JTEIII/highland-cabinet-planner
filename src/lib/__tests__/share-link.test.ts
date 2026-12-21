@@ -10,6 +10,7 @@ import { createSampleLShape } from '../sample'
 import {
   buildShareUrl,
   decodeLayoutFromUrlOrToken,
+  decodeProjectFromUrlOrToken,
   encodeLayoutToHash,
   MAX_SHARE_INFLATED_BYTES,
   MAX_SHARE_TOKEN_CHARS,
@@ -390,5 +391,85 @@ describe('Darryl CLI', () => {
     const basePayload = JSON.parse(badBase.stdout) as { ok: boolean; error: string }
     expect(basePayload.ok).toBe(false)
     expect(basePayload.error).toMatch(/http/)
+  })
+})
+
+describe('v2 share-link validation', () => {
+  const roomWire = {
+    v: 1,
+    i: 'room-shared',
+    n: 'Kitchen',
+    f: 'Shaker White',
+    p: 'custom',
+    r: [96, 36, 34.5, 1.5, 18, 42, 4.5],
+    w: [['Wall A', 120, 'north', [], []]],
+    s: null,
+  }
+
+  function encodeWire(wire: unknown): string {
+    return `v2.${Buffer.from(deflateSync(strToU8(JSON.stringify(wire)), { level: 9 })).toString('base64url')}`
+  }
+
+  it('rejects duplicate room ids on v2 decode', () => {
+    const decoded = decodeProjectFromUrlOrToken(encodeWire({
+      v: 2,
+      i: 'project-dup',
+      n: 'Example House',
+      f: 'Shaker White',
+      a: 'room-shared',
+      rooms: [roomWire, { ...roomWire, n: 'Laundry Room' }],
+    }))
+    expect(decoded.ok).toBe(false)
+    if (decoded.ok) return
+    expect(decoded.error.message).toMatch(/duplicate room ids/)
+  })
+
+  it('rejects oversized project, room, wall, and item strings on v2 decode', () => {
+    const longName = 'N'.repeat(121)
+    const oversizedProject = decodeProjectFromUrlOrToken(encodeWire({
+      v: 2,
+      i: 'project-long',
+      n: longName,
+      f: 'Shaker White',
+      a: 'room-1',
+      rooms: [{ ...roomWire, i: 'room-1' }],
+    }))
+    expect(oversizedProject.ok).toBe(false)
+
+    const oversizedRoom = decodeProjectFromUrlOrToken(encodeWire({
+      v: 2,
+      i: 'project-room-long',
+      n: 'Example House',
+      f: 'Shaker White',
+      a: 'room-1',
+      rooms: [{ ...roomWire, i: 'room-1', n: longName }],
+    }))
+    expect(oversizedRoom.ok).toBe(false)
+
+    const oversizedWall = decodeProjectFromUrlOrToken(encodeWire({
+      v: 2,
+      i: 'project-wall-long',
+      n: 'Example House',
+      f: 'Shaker White',
+      a: 'room-1',
+      rooms: [{ ...roomWire, i: 'room-1', w: [[longName, 120, 'north', [], []]] }],
+    }))
+    expect(oversizedWall.ok).toBe(false)
+
+    const oversizedLabel = decodeProjectFromUrlOrToken(encodeWire({
+      v: 2,
+      i: 'project-label-long',
+      n: 'Example House',
+      f: 'Shaker White',
+      a: 'room-1',
+      rooms: [{
+        ...roomWire,
+        i: 'room-1',
+        w: [['Wall A', 120, 'north', [['B30', 0, 0, 30, 34.5, 24, { l: longName }]], []]],
+      }],
+    }))
+    expect(oversizedLabel.ok).toBe(false)
+    if (oversizedLabel.ok) return
+    expect(oversizedLabel.error.message).toMatch(/cannot exceed 120 characters/)
   })
 })

@@ -73,7 +73,8 @@ if (command === 'decode') {
   if (args.includes('--out')) {
     if (!out || out.startsWith('--')) fail('Missing --out value')
     try {
-      writeFileSync(out, `${JSON.stringify(result.layout, null, 2)}\n`)
+      const payload = result.version === 2 && result.project ? result.project : result.layout
+      writeFileSync(out, `${JSON.stringify(payload, null, 2)}\n`)
     } catch (error) {
       fail(`Could not write layout JSON: ${error instanceof Error ? error.message : 'unknown error'}`)
     }
@@ -87,6 +88,25 @@ if (command === 'decode') {
     warnings: result.warnings,
     partsList: result.partsList,
     appliances: result.appliances,
+    ...(result.version === 2 && result.project
+      ? {
+          version: 2,
+          activeRoomId: result.activeRoomId ?? result.project.activeRoomId,
+          activeRoomName: result.activeRoomName ?? result.layout.name,
+          rooms: result.rooms ?? result.project.rooms.map((room) => ({
+            id: room.id,
+            name: room.name,
+            finish: room.finish,
+            preset: room.preset,
+            wallSummary: room.walls.map((wall) => ({
+              name: wall.name,
+              lengthIn: wall.lengthIn,
+              itemCount: wall.items.length,
+              openingCount: wall.openings.length,
+            })),
+          })),
+        }
+      : {}),
   })
   process.exit(0)
 }

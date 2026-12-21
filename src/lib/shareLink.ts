@@ -1,16 +1,21 @@
 import { deflateSync, Inflate, strFromU8, strToU8 } from 'fflate'
 import { newId } from './ids'
 import { layoutWallGeometry } from './rooms'
-import type { Finish, Island, IslandRotation, Layout, Opening, PlacedItem, RoomPresetId, Wall, WallRole } from './types'
-import { validateLayout, type LayoutIssue } from './validateLayout'
+import { MAX_PROJECT_ROOMS, migrateLayoutToProject } from './project'
+import type { Finish, HouseProject, Island, IslandRotation, Layout, Opening, PlacedItem, RoomPresetId, Wall, WallRole } from './types'
+import { validateLayout, validateProject, type LayoutIssue } from './validateLayout'
 
 export const SHARE_LAYOUT_VERSION = 'v1'
+export const SHARE_PROJECT_VERSION = 'v2'
 export const DEFAULT_SHARE_BASE_URL = 'https://jteiii.github.io/highland-cabinet-planner/'
 export const MAX_SHARE_TOKEN_CHARS = 16_384
 export const MAX_SHARE_INFLATED_BYTES = 131_072
 export const MAX_SHARE_WALLS = 12
 export const MAX_SHARE_ITEMS = 200
 export const MAX_SHARE_OPENINGS = 40
+export const MAX_SHARE_ROOMS = MAX_PROJECT_ROOMS
+export const MAX_PROJECT_SHARE_TOKEN_CHARS = 65_536
+export const MAX_PROJECT_SHARE_INFLATED_BYTES = 524_288
 
 export interface ShareLinkError {
   code:
@@ -30,6 +35,10 @@ export type DecodeLayoutResult =
   | { ok: true; layout: Layout }
   | { ok: false; error: ShareLinkError }
 
+export type DecodeProjectResult =
+  | { ok: true; project: HouseProject }
+  | { ok: false; error: ShareLinkError }
+
 type WireItem = [string, 0 | 1, number, number, number, number] | [string, 0 | 1, number, number, number, number, WireItemExtras]
 interface WireItemExtras {
   c?: number
@@ -47,13 +56,13 @@ interface WireLayout {
   i: string
   n: string
   f: Finish
-  p: RoomPresetId | 'custom'
+  p: RoomPresetId
   r: [number, number, number, number, number, number, number]
   w: WireWall[]
   s: WireIsland | null
 }
 
-function fail(code: ShareLinkError['code'], message: string, details?: string[]): DecodeLayoutResult {
+function fail(code: ShareLinkError['code'], message: string, details?: string[]): { ok: false; error: ShareLinkError } {
   return details && details.length > 0 ? { ok: false, error: { code, message, details } } : { ok: false, error: { code, message } }
 }
 
@@ -333,7 +342,7 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
     id: typeof wire.i === 'string' && wire.i ? wire.i : newId('layout'),
     name: wire.n,
     finish: wire.f as Finish,
-    preset: wire.p as RoomPresetId | 'custom',
+    preset: wire.p as RoomPresetId,
     room: {
       ceilingHeightIn: wire.r[0],
       counterHeightIn: wire.r[1],
@@ -386,48 +395,134 @@ export function buildShareUrl(project: Layout, baseUrl: string = DEFAULT_SHARE_B
   return `${base}${encodeLayoutToHash(project)}`
 }
 
-export function decodeLayoutFromUrlOrToken(input: string): DecodeLayoutResult {
+interface WireProject {
+  v: 2
+  i: string
+  n: string
+  f: Finish
+  a: string
+  rooms: WireLayout[]
+}
+
+function packProject(project: HouseProject): WireProject {
+  return {
+    v: 2,
+    i: project.id,
+    n: project.name,
+    f: project.defaultFinish,
+    a: project.activeRoomId,
+    rooms: project.rooms.map(packLayout),
+  }
+}
+
+function unpackProject(raw: unknown): HouseProject | { error: ShareLinkError } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const wire = raw as Partial<WireProject>
+  if (wire.v !== 2 || typeof wire.n !== 'string' || typeof wire.f !== 'string' || !Array.isArray(wire.rooms)) return null
+  if (wire.rooms.length === 0) return { error: { code: 'INVALID_SCHEMA', message: 'Project must include at least one room' } }
+  if (wire.rooms.length > MAX_SHARE_ROOMS) {
+    return { error: { code: 'LIMIT_EXCEEDED', message: `Project cannot include more than ${MAX_SHARE_ROOMS} rooms` } }
+  }
+  const rooms: Layout[] = []
+  for (const roomWire of wire.rooms) {
+    const unpacked = unpackLayout(roomWire)
+    if (!unpacked) return null
+    if ('error' in unpacked) return unpacked
+    rooms.push(unpacked)
+  }
+  const activeRoomId = typeof wire.a === 'string' && rooms.some((room) => room.id === wire.a) ? wire.a : rooms[0].id
+  return {
+    version: 2,
+    id: typeof wire.i === 'string' && wire.i ? wire.i : rooms[0].id,
+    name: wire.n,
+    defaultFinish: wire.f as Finish,
+    rooms,
+    activeRoomId,
+  }
+}
+
+function decodeSharePayload(input: string, maxTokenChars: number, maxInflatedBytes: number): { ok: true; version: string; parsed: unknown } | { ok: false; error: ShareLinkError } {
+  const token = extractLayoutToken(input)
+  if (!token) return fail('MALFORMED', 'No layout token found')
+  if (token.length > maxTokenChars) {
+    return fail('LIMIT_EXCEEDED', `Layout token exceeds ${maxTokenChars} characters`)
+  }
+  const dot = token.indexOf('.')
+  if (dot <= 0) return fail('MALFORMED', 'Layout token is missing a version prefix')
+  const version = token.slice(0, dot)
+  const payload = token.slice(dot + 1)
+  if (!payload) return fail('MALFORMED', 'Layout token payload is empty')
+  const bytes = base64UrlToBytes(payload)
+  if (!bytes) return fail('MALFORMED', 'Layout token is not valid base64url')
+  const inflated = inflateCapped(bytes, maxInflatedBytes)
+  if (!inflated.ok) {
+    return inflated.overflow
+      ? fail('LIMIT_EXCEEDED', `Decompressed layout exceeds ${maxInflatedBytes} bytes`)
+      : fail('INFLATE_FAILED', 'Layout token could not be decompressed')
+  }
+  let json: string
+  try {
+    json = strFromU8(inflated.data)
+  } catch {
+    return fail('INFLATE_FAILED', 'Layout token could not be decompressed')
+  }
+  try {
+    return { ok: true, version, parsed: JSON.parse(json) }
+  } catch {
+    return fail('INVALID_JSON', 'Layout token did not contain valid JSON')
+  }
+}
+
+export function encodeProjectToHash(project: HouseProject): string {
+  const checked = validateProject(project)
+  if (!checked.ok) {
+    throw new Error(checked.issues[0]?.message ?? 'Project is not shareable')
+  }
+  const packed = strToU8(JSON.stringify(packProject(checked.project)))
+  const compressed = deflateSync(packed, { level: 9 })
+  return `#layout=${SHARE_PROJECT_VERSION}.${bytesToBase64Url(compressed)}`
+}
+
+export function buildProjectShareUrl(project: HouseProject, baseUrl: string = DEFAULT_SHARE_BASE_URL): string {
+  const base = (baseUrl.trim() || DEFAULT_SHARE_BASE_URL).split('#')[0]
+  return `${base}${encodeProjectToHash(project)}`
+}
+
+export function decodeProjectFromUrlOrToken(input: string): DecodeProjectResult {
   try {
     const token = extractLayoutToken(input)
-    if (!token) return fail('MALFORMED', 'No layout token found')
-    if (token.length > MAX_SHARE_TOKEN_CHARS) {
-      return fail('LIMIT_EXCEEDED', `Layout token exceeds ${MAX_SHARE_TOKEN_CHARS} characters`)
+    const version = token?.slice(0, token.indexOf('.'))
+    const payload = decodeSharePayload(
+      input,
+      version === SHARE_PROJECT_VERSION ? MAX_PROJECT_SHARE_TOKEN_CHARS : MAX_SHARE_TOKEN_CHARS,
+      version === SHARE_PROJECT_VERSION ? MAX_PROJECT_SHARE_INFLATED_BYTES : MAX_SHARE_INFLATED_BYTES,
+    )
+    if (!payload.ok) return payload
+    if (payload.version === SHARE_LAYOUT_VERSION) {
+      const unpacked = unpackLayout(payload.parsed)
+      if (!unpacked) return fail('INVALID_SCHEMA', 'Layout token is missing required layout fields')
+      if ('error' in unpacked) return { ok: false, error: unpacked.error }
+      const checked = validateLayout(unpacked)
+      if (!checked.ok) return { ok: false, error: issuesToError(checked.issues) }
+      return { ok: true, project: migrateLayoutToProject(checked.layout) }
     }
-    const dot = token.indexOf('.')
-    if (dot <= 0) return fail('MALFORMED', 'Layout token is missing a version prefix')
-    const version = token.slice(0, dot)
-    const payload = token.slice(dot + 1)
-    if (version !== SHARE_LAYOUT_VERSION) {
-      return fail('UNSUPPORTED_VERSION', `Unsupported layout version "${version}"`)
+    if (payload.version !== SHARE_PROJECT_VERSION) {
+      return fail('UNSUPPORTED_VERSION', `Unsupported layout version "${payload.version}"`)
     }
-    if (!payload) return fail('MALFORMED', 'Layout token payload is empty')
-    const bytes = base64UrlToBytes(payload)
-    if (!bytes) return fail('MALFORMED', 'Layout token is not valid base64url')
-    const inflated = inflateCapped(bytes, MAX_SHARE_INFLATED_BYTES)
-    if (!inflated.ok) {
-      return inflated.overflow
-        ? fail('LIMIT_EXCEEDED', `Decompressed layout exceeds ${MAX_SHARE_INFLATED_BYTES} bytes`)
-        : fail('INFLATE_FAILED', 'Layout token could not be decompressed')
-    }
-    let json: string
-    try {
-      json = strFromU8(inflated.data)
-    } catch {
-      return fail('INFLATE_FAILED', 'Layout token could not be decompressed')
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(json)
-    } catch {
-      return fail('INVALID_JSON', 'Layout token did not contain valid JSON')
-    }
-    const unpacked = unpackLayout(parsed)
-    if (!unpacked) return fail('INVALID_SCHEMA', 'Layout token is missing required layout fields')
+    const unpacked = unpackProject(payload.parsed)
+    if (!unpacked) return fail('INVALID_SCHEMA', 'Project token is missing required project fields')
     if ('error' in unpacked) return { ok: false, error: unpacked.error }
-    const checked = validateLayout(unpacked)
+    const checked = validateProject(unpacked)
     if (!checked.ok) return { ok: false, error: issuesToError(checked.issues) }
-    return { ok: true, layout: checked.layout }
+    return { ok: true, project: checked.project }
   } catch {
     return fail('MALFORMED', 'Layout token could not be decoded')
   }
+}
+
+export function decodeLayoutFromUrlOrToken(input: string): DecodeLayoutResult {
+  const decoded = decodeProjectFromUrlOrToken(input)
+  if (!decoded.ok) return decoded
+  const layout = decoded.project.rooms.find((room) => room.id === decoded.project.activeRoomId) ?? decoded.project.rooms[0]
+  return { ok: true, layout }
 }

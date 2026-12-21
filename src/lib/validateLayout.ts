@@ -1,5 +1,8 @@
 import { APPLIANCE_CODES, BATH_FIXTURE_CODES, CATALOG_SKU_COUNT, HIGHLAND_CATALOG, getSku } from './catalog'
-import { FINISHES, type Finish, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type UpperHeight, type Wall } from './types'
+import { FINISHES, type Finish, type HouseProject, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type UpperHeight, type Wall } from './types'
+import { MAX_PROJECT_ROOMS } from './project'
+
+export const MAX_SHARE_TEXT_CHARS = 120
 
 export interface LayoutIssue {
   code: 'INVALID_SCHEMA' | 'UNKNOWN_SKU' | 'INVALID_DIMENSIONS'
@@ -18,6 +21,9 @@ const PRESETS: ReadonlySet<string> = new Set([
   'galley',
   'kitchen-island',
   'bath-vanity',
+  'laundry',
+  'hallway',
+  'bar-area',
   'custom',
 ])
 
@@ -290,7 +296,7 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
       id: input.id as string,
       name: input.name as string,
       finish: input.finish as Finish,
-      preset: input.preset as RoomPresetId | 'custom',
+      preset: input.preset as RoomPresetId,
       room: {
         ceilingHeightIn: (input.room as Layout['room']).ceilingHeightIn,
         counterHeightIn: (input.room as Layout['room']).counterHeightIn,
@@ -303,6 +309,99 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
       walls: input.walls as Wall[],
       island: (input.island as Island | null) ?? null,
     },
+  }
+}
+
+export type ValidateProjectResult =
+  | { ok: true; project: HouseProject }
+  | { ok: false; issues: LayoutIssue[] }
+
+export function validateProject(input: unknown): ValidateProjectResult {
+  const issues: LayoutIssue[] = []
+  if (!isRecord(input)) {
+    return { ok: false, issues: [issue('INVALID_SCHEMA', 'Project must be a JSON object')] }
+  }
+  if (input.version !== 2) issues.push(issue('INVALID_SCHEMA', 'Project version must be 2', 'version'))
+  if (typeof input.id !== 'string' || !input.id) issues.push(issue('INVALID_SCHEMA', 'Project is missing id', 'id'))
+  if (typeof input.name !== 'string') issues.push(issue('INVALID_SCHEMA', 'Project is missing name', 'name'))
+  else if (input.name.length > MAX_SHARE_TEXT_CHARS) {
+    issues.push(issue('INVALID_SCHEMA', `Project name cannot exceed ${MAX_SHARE_TEXT_CHARS} characters`, 'name'))
+  }
+  if (typeof input.id === 'string' && input.id.length > MAX_SHARE_TEXT_CHARS) {
+    issues.push(issue('INVALID_SCHEMA', `Project id cannot exceed ${MAX_SHARE_TEXT_CHARS} characters`, 'id'))
+  }
+  if (typeof input.defaultFinish !== 'string' || !(FINISHES as readonly string[]).includes(input.defaultFinish)) {
+    issues.push(issue('INVALID_SCHEMA', 'Project finish is not a Highland door style', 'defaultFinish'))
+  }
+  if (!Array.isArray(input.rooms) || input.rooms.length === 0) {
+    issues.push(issue('INVALID_SCHEMA', 'Project must include at least one room', 'rooms'))
+  } else if (input.rooms.length > MAX_PROJECT_ROOMS) {
+    issues.push(issue('INVALID_SCHEMA', `Project cannot include more than ${MAX_PROJECT_ROOMS} rooms`, 'rooms'))
+  }
+
+  const rooms: Layout[] = []
+  if (Array.isArray(input.rooms)) {
+    input.rooms.forEach((room, index) => {
+      const checked = validateLayout(room)
+      if (!checked.ok) {
+        for (const row of checked.issues) {
+          issues.push({ ...row, path: row.path ? `rooms[${index}].${row.path}` : `rooms[${index}]`, message: `Room ${index + 1}: ${row.message}` })
+        }
+        return
+      }
+      rooms.push(checked.layout)
+      checkProjectTextLengths(checked.layout, index, issues)
+    })
+  }
+
+  const roomIds = rooms.map((room) => room.id)
+  if (new Set(roomIds).size !== roomIds.length) {
+    issues.push(issue('INVALID_SCHEMA', 'Project cannot include duplicate room ids', 'rooms'))
+  }
+
+  const activeRoomId = typeof input.activeRoomId === 'string' ? input.activeRoomId : rooms[0]?.id
+  if (rooms.length > 0 && activeRoomId && !rooms.some((room) => room.id === activeRoomId)) {
+    issues.push(issue('INVALID_SCHEMA', 'Project active room is missing', 'activeRoomId'))
+  }
+
+  if (issues.length > 0) return { ok: false, issues }
+  return {
+    ok: true,
+    project: {
+      version: 2,
+      id: input.id as string,
+      name: input.name as string,
+      defaultFinish: input.defaultFinish as Finish,
+      rooms,
+      activeRoomId: activeRoomId ?? rooms[0].id,
+    },
+  }
+}
+
+function checkTextLength(value: string | undefined, path: string, label: string, issues: LayoutIssue[]): void {
+  if (typeof value === 'string' && value.length > MAX_SHARE_TEXT_CHARS) {
+    issues.push(issue('INVALID_SCHEMA', `${label} cannot exceed ${MAX_SHARE_TEXT_CHARS} characters`, path))
+  }
+}
+
+function checkProjectTextLengths(layout: Layout, index: number, issues: LayoutIssue[]): void {
+  const prefix = `rooms[${index}]`
+  checkTextLength(layout.id, `${prefix}.id`, 'Room id', issues)
+  checkTextLength(layout.name, `${prefix}.name`, 'Room name', issues)
+  for (const wall of layout.walls) {
+    checkTextLength(wall.id, `${prefix}.walls`, 'Wall id', issues)
+    checkTextLength(wall.name, `${prefix}.walls`, 'Wall name', issues)
+    for (const item of wall.items) {
+      checkTextLength(item.id, `${prefix}.items`, 'Item id', issues)
+      checkTextLength(item.label, `${prefix}.items`, 'Item label', issues)
+    }
+  }
+  if (layout.island) {
+    checkTextLength(layout.island.name, `${prefix}.island.name`, 'Island name', issues)
+    for (const item of layout.island.items) {
+      checkTextLength(item.id, `${prefix}.island.items`, 'Item id', issues)
+      checkTextLength(item.label, `${prefix}.island.items`, 'Item label', issues)
+    }
   }
 }
 
