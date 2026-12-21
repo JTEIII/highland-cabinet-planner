@@ -27,14 +27,19 @@ import {
 } from './lib/layout'
 import { createLayoutFromPreset, renameWall, setIslandSize, setWallLength } from './lib/rooms'
 import { createSampleLShape } from './lib/sample'
+import { buildShareUrl, decodeLayoutFromUrlOrToken } from './lib/shareLink'
 import {
   autosaveLayout,
+  clearPreLinkBackup,
   downloadText,
   exportLayoutJson,
   importLayoutJson,
+  layoutHasWork,
   listSavedLayouts,
   loadActiveLayout,
   loadLayout,
+  loadPreLinkBackup,
+  rememberPreLinkBackup,
   saveLayout,
 } from './lib/storage'
 import { filterTrayItems, type TrayTab } from './lib/tray'
@@ -97,8 +102,59 @@ function shapeOf(layout: Layout): ShapeId {
   return 'single-wall'
 }
 
-function layoutHasWork(layout: Layout): boolean {
-  return layout.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0) || Boolean(layout.island?.items.length)
+interface LinkBoot {
+  layout: Layout
+  step: Step
+  roomKind: RoomKind
+  wallId: string
+  trayTab: TrayTab
+  linkBanner: string | null
+  linkError: string | null
+  previousLayout: Layout | null
+}
+
+function bootFromStorage(layout: Layout, extras: Partial<LinkBoot> = {}): LinkBoot {
+  return {
+    layout,
+    step: 1,
+    roomKind: layout.preset === 'bath-vanity' ? 'bath' : 'kitchen',
+    wallId: layout.walls[0]?.id ?? '',
+    trayTab: layout.preset === 'bath-vanity' ? 'Vanity' : 'Base',
+    linkBanner: null,
+    linkError: null,
+    previousLayout: null,
+    ...extras,
+  }
+}
+
+function clearLayoutHash(): void {
+  if (typeof window === 'undefined') return
+  if (!window.location.hash.includes('layout=')) return
+  window.history.replaceState(null, '', window.location.pathname + window.location.search)
+}
+
+function bootFromHash(): LinkBoot {
+  const local = loadActiveLayout() ?? freshLayout()
+  const backup = loadPreLinkBackup()
+  if (typeof window === 'undefined' || !window.location.hash.includes('layout=')) {
+    if (backup) {
+      return bootFromStorage(local, {
+        step: 3,
+        linkBanner: local.name,
+        previousLayout: backup,
+      })
+    }
+    return bootFromStorage(local)
+  }
+  const decoded = decodeLayoutFromUrlOrToken(window.location.href)
+  if (!decoded.ok) return bootFromStorage(local, { linkError: decoded.error.message, previousLayout: backup })
+  const previous = rememberPreLinkBackup(local) ?? backup
+  autosaveLayout(decoded.layout)
+  return bootFromStorage(decoded.layout, {
+    step: 3,
+    linkBanner: decoded.layout.name,
+    previousLayout: previous,
+  })
 }
 
 function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number): { x: number; y: number } | null {
@@ -118,13 +174,14 @@ function hitSvg(svg: SVGSVGElement | null, clientX: number, clientY: number): bo
 }
 
 export default function App() {
-  const [layout, setLayout] = useState<Layout>(() => loadActiveLayout() ?? freshLayout())
-  const [step, setStep] = useState<Step>(1)
-  const [roomKind, setRoomKind] = useState<RoomKind>(layout.preset === 'bath-vanity' ? 'bath' : 'kitchen')
-  const [wallId, setWallId] = useState(layout.walls[0]?.id ?? '')
+  const [boot] = useState(bootFromHash)
+  const [layout, setLayout] = useState<Layout>(boot.layout)
+  const [step, setStep] = useState<Step>(boot.step)
+  const [roomKind, setRoomKind] = useState<RoomKind>(boot.roomKind)
+  const [wallId, setWallId] = useState(boot.wallId)
   const [selected, setSelected] = useState<Selection | null>(null)
   const [query, setQuery] = useState('')
-  const [trayTab, setTrayTab] = useState<TrayTab>(layout.preset === 'bath-vanity' ? 'Vanity' : 'Base')
+  const [trayTab, setTrayTab] = useState<TrayTab>(boot.trayTab)
   const [widthFilter, setWidthFilter] = useState('')
   const [allWallHeights, setAllWallHeights] = useState(false)
   const [pendingReset, setPendingReset] = useState<PendingReset | null>(null)
@@ -133,6 +190,11 @@ export default function App() {
   const [saved, setSaved] = useState(listSavedLayouts())
   const [importError, setImportError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [linkBanner, setLinkBanner] = useState<string | null>(boot.linkBanner)
+  const [linkError, setLinkError] = useState<string | null>(boot.linkError)
+  const [previousLayout, setPreviousLayout] = useState<Layout | null>(boot.previousLayout)
+  const [copiedLink, setCopiedLink] = useState(false)
+  const [shareFallback, setShareFallback] = useState<string | null>(null)
   const [badge, setBadge] = useState<string | null>(null)
   const [ghost, setGhost] = useState<{ wallId: string; offsetIn: number; widthIn: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -185,6 +247,8 @@ export default function App() {
 
   const patch = (next: Layout) => {
     setUndoLayout(null)
+    setPreviousLayout(null)
+    clearPreLinkBackup()
     setLayout(next)
   }
 
@@ -198,7 +262,74 @@ export default function App() {
     setStep(nextStep)
     setMenuOpen(false)
     setPendingReset(null)
+    setLinkBanner(null)
+    setPreviousLayout(null)
+    setLinkError(null)
+    clearPreLinkBackup()
   }
+
+  const dismissLinkBanner = () => {
+    setLinkBanner(null)
+    setPreviousLayout(null)
+    setLinkError(null)
+    clearPreLinkBackup()
+  }
+
+  const restorePreviousLayout = () => {
+    if (!previousLayout) return
+    loadLayoutIntoUi(previousLayout, 3)
+  }
+
+  const copyShareLink = async () => {
+    let url = ''
+    try {
+      url = buildShareUrl(layout, `${window.location.origin}${window.location.pathname}`)
+    } catch {
+      setLinkError('Could not build a share link for this layout.')
+      return
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
+      await navigator.clipboard.writeText(url)
+      setShareFallback(null)
+      setCopiedLink(true)
+      window.setTimeout(() => setCopiedLink(false), 1600)
+    } catch {
+      setShareFallback(url)
+    }
+  }
+
+  useEffect(() => {
+    if (boot.linkBanner) clearLayoutHash()
+  }, [boot.linkBanner])
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (!window.location.hash.includes('layout=')) return
+      const decoded = decodeLayoutFromUrlOrToken(window.location.href)
+      if (!decoded.ok) {
+        setLinkError(decoded.error.message)
+        return
+      }
+      const previous = rememberPreLinkBackup(layoutRef.current)
+      autosaveLayout(decoded.layout)
+      setUndoLayout(null)
+      setLayout(decoded.layout)
+      setWallId(decoded.layout.walls[0]?.id ?? '')
+      setSelected(null)
+      setRoomKind(decoded.layout.preset === 'bath-vanity' ? 'bath' : 'kitchen')
+      setTrayTab(decoded.layout.preset === 'bath-vanity' ? 'Vanity' : 'Base')
+      setStep(3)
+      setMenuOpen(false)
+      setPendingReset(null)
+      setLinkError(null)
+      setLinkBanner(decoded.layout.name)
+      setPreviousLayout(previous)
+      clearLayoutHash()
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
 
   const buildShapeLayout = (shape: ShapeId, kind: RoomKind, current: Layout): Layout | null => {
     if (kind === 'bath') {
@@ -447,6 +578,15 @@ export default function App() {
           <p className="eyebrow">Highland Cabinetry · Shaker & Nano</p>
           <h1>Cabinet Layout</h1>
         </div>
+        <div className="topbar-actions">
+          <button type="button" className="copy-link-btn" data-testid="copy-link" onClick={() => { void copyShareLink() }}>
+            {copiedLink ? 'Copied!' : (
+              <>
+                <span className="copy-full">Copy share link</span>
+                <span className="copy-short">Copy link</span>
+              </>
+            )}
+          </button>
         <div className="menu-wrap">
           <button type="button" className="menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen}>
             Menu
@@ -482,8 +622,33 @@ export default function App() {
             }}
           />
         </div>
+        </div>
       </header>
       {importError && <p className="import-error no-print" role="alert">{importError}</p>}
+      {linkError && (
+        <div className="link-banner error no-print" role="alert" data-testid="link-error">
+          <p>Could not load layout from link: {linkError}</p>
+          <button type="button" onClick={dismissLinkBanner}>Dismiss</button>
+        </div>
+      )}
+      {linkBanner && !linkError && (
+        <div className="link-banner no-print" data-testid="link-banner">
+          <p>Loaded layout from link: "{linkBanner}"</p>
+          <div className="choice-row">
+            {previousLayout && (
+              <button type="button" onClick={restorePreviousLayout}>Restore previous layout</button>
+            )}
+            <button type="button" onClick={dismissLinkBanner}>Dismiss</button>
+          </div>
+        </div>
+      )}
+      {shareFallback && (
+        <div className="link-banner no-print" data-testid="share-fallback">
+          <p>Copy this layout link:</p>
+          <input className="share-fallback-input" readOnly value={shareFallback} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" onClick={() => setShareFallback(null)}>Dismiss</button>
+        </div>
+      )}
       {pendingReset && (
         <div className="confirm-banner no-print" role="alertdialog" aria-label="Confirm room change">
           <p>This will clear placed cabinets, fillers, appliances, and openings.</p>
@@ -787,6 +952,7 @@ export default function App() {
               <div className="choice-row">
                 <button type="button" onClick={() => navigator.clipboard.writeText(bomToTsv(orderBom))}>Copy for Material Order</button>
                 <button type="button" onClick={() => downloadText(`${layout.name || 'highland'}-bom.csv`, bomToCsv(orderBom), 'text/csv')}>Download CSV</button>
+                <button type="button" onClick={() => downloadText(`${layout.name || 'highland'}-layout.json`, exportLayoutJson(layout))}>Download Layout JSON</button>
               </div>
             </div>
             <p className="muted">{layout.name} · {DOOR_STYLES.find((s) => s.finish === layout.finish)?.code} · {layout.finish}</p>
