@@ -179,6 +179,7 @@ h1 { font-size: 1.45rem; }
 .mathbar { display: grid; gap: 8px; font-variant-numeric: tabular-nums; font-weight: 650; }
 .mathbar .over { color: var(--bad); }
 .views { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.views-stack { grid-template-columns: 1fr; }
 .view-card, .tray, .mathbar { scroll-margin-bottom: 112px; }
 .view-card-head {
   display: flex;

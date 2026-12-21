@@ -7,19 +7,26 @@ import { getSku, isBathFixtureSku } from '../lib/catalog'
 import {
   computeWalkways,
   cornerFootprint,
+  ghostVisibleOnPlanLayer,
   islandItemPlanRect,
   islandPlanBox,
   islandRotation,
   itemFootprint,
-  itemOccupiesRun,
+  itemOccupiesPlanRun,
+  itemVisibleOnPlanLayer,
+  planLayerItems,
+  planLayerShowsIsland,
+  planLayerShowsWalkways,
   planBounds,
   wallEndPoint,
   wallPoint,
+  type PlanGhost,
+  type PlanLayer,
 } from '../lib/geometry'
 import { formatInches } from '../lib/inches'
 import { isSinkSku } from '../lib/geometry'
 import { fitBoxLabel } from '../lib/labels'
-import type { Layout, Selection, Wall } from '../lib/types'
+import type { Layout, PlacedItem, Selection, Wall } from '../lib/types'
 
 interface Props {
   layout: Layout
@@ -28,7 +35,7 @@ interface Props {
   onSelectWall: (wallId: string) => void
   onSelectItem: (sel: Selection) => void
   outlineOnly?: boolean
-  ghost?: { wallId: string; offsetIn: number; widthIn: number } | null
+  ghost?: PlanGhost | null
   badge?: string | null
   onItemPointerDown?: (sel: Selection, event: PointerEvent) => void
   onOpeningPointerDown?: (wallId: string, openingId: string, event: PointerEvent) => void
@@ -36,6 +43,7 @@ interface Props {
   title?: string
   zoomable?: boolean
   onCancelDrag?: () => void
+  layer?: PlanLayer
 }
 
 function poly(points: { x: number; y: number }[]): string {
@@ -44,6 +52,19 @@ function poly(points: { x: number; y: number }[]): string {
 
 function wallFill(wall: Wall, selectedWallId: string): string {
   return wall.id === selectedWallId ? '#1b3a4b' : '#3d5563'
+}
+
+function planTestId(zoomable: boolean, layer: PlanLayer): string | undefined {
+  if (!zoomable) return undefined
+  if (layer === 'lower') return 'plan-svg-lower'
+  if (layer === 'upper') return 'plan-svg-upper'
+  return 'plan-svg'
+}
+
+function planAriaLabel(layer: PlanLayer): string {
+  if (layer === 'lower') return 'Top-down base cabinet plan'
+  if (layer === 'upper') return 'Top-down upper cabinet plan'
+  return 'Top-down cabinet plan'
 }
 
 export function PlanView({
@@ -61,17 +82,20 @@ export function PlanView({
   title,
   zoomable = false,
   onCancelDrag,
+  layer = 'all',
 }: Props) {
   const bounds = planBounds(layout)
   const walks = computeWalkways(layout)
   const [svg, setSvg] = useState<SVGSVGElement | null>(null)
   const zoom = useSvgZoom(bounds, svg, zoomable, onCancelDrag)
+  const showIsland = planLayerShowsIsland(layer)
+  const showWalkways = planLayerShowsWalkways(layer)
   const setSvgRef = (node: SVGSVGElement | null) => {
     setSvg(node)
     onSvgChange?.(node)
   }
   const focusPoint = () => {
-    if (selected?.wallId === 'island' && layout.island?.enabled) {
+    if (showIsland && selected?.wallId === 'island' && layout.island?.enabled) {
       const item = layout.island.items.find((row) => row.id === selected.itemId)
       if (item) {
         const rect = islandItemPlanRect(layout.island, item.offsetIn, item.widthIn, Math.min(item.depthIn || layout.island.depthIn, layout.island.depthIn))
@@ -82,9 +106,13 @@ export function PlanView({
     }
     const wall = layout.walls.find((row) => row.id === (selected?.wallId || selectedWallId)) ?? layout.walls[0]
     if (wall) {
-      const item = wall.items.find((row) => row.id === selected?.itemId)
-        ?? wall.items.filter((row) => itemOccupiesRun(row, 'lower')).sort((a, b) => a.offsetIn - b.offsetIn)[0]
-      if (item) return wallPoint(wall, item.offsetIn + item.widthIn / 2, Math.max(6, (item.depthIn || 24) / 2))
+      const visible = planLayerItems(wall.items, layer)
+      const item = visible.find((row) => row.id === selected?.itemId)
+        ?? visible.sort((a, b) => a.offsetIn - b.offsetIn)[0]
+      if (item) {
+        const upperOnly = itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')
+        return wallPoint(wall, item.offsetIn + item.widthIn / 2, Math.max(6, (item.depthIn || (upperOnly ? 12 : 24)) / 2))
+      }
       return wallPoint(wall, wall.lengthIn / 2, 12)
     }
     return { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }
@@ -99,6 +127,67 @@ export function PlanView({
     if (zoom.blockItemDragRef.current) return
     onOpeningPointerDown?.(wallId, openingId, event)
   }
+
+  const renderFilledItem = (wall: Wall, item: PlacedItem) => {
+    const sku = getSku(item.sku)
+    const upperOnly = itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')
+    const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, upperOnly)
+    if (!fp) return null
+    const isSel = selected?.itemId === item.id
+    const filler = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
+    const cx = fp.points.reduce((s, p) => s + p.x, 0) / fp.points.length
+    const cy = fp.points.reduce((s, p) => s + p.y, 0) / fp.points.length
+    const fixture = isBathFixtureSku(item.sku)
+    const labelDepth = fixture
+      ? Math.min(6, Math.max(3, (item.depthIn || 24) * 0.18))
+      : filler && item.widthIn <= 6
+        ? Math.max(item.depthIn || (upperOnly ? 12 : 24), upperOnly ? 12 : 18) + 8
+        : null
+    const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
+    const fitted = fitBoxLabel(filler ? item.label ?? `F ${item.widthIn}"` : item.sku, Math.max(item.widthIn, 6))
+    const verticalWall = Math.abs(wall.dirY) > 0.5
+    return (
+      <g
+        key={item.id}
+        className="zoom-item draggable"
+        data-sku={item.sku}
+        onClick={(e) => {
+          e.stopPropagation()
+          onSelectWall(wall.id)
+          onSelectItem({ wallId: wall.id, itemId: item.id })
+        }}
+        onPointerDown={(e) => startItem({ wallId: wall.id, itemId: item.id }, e)}
+      >
+        {fixture ? (
+          <BathFixturePlan wall={wall} item={item} selected={isSel} />
+        ) : (
+          <polygon
+            points={poly(fp.points)}
+            fill={filler ? '#f3d2a2' : sku?.isAppliance ? '#d9e4ea' : upperOnly ? '#e4eef3' : '#efe4cc'}
+            stroke={isSel ? '#c45c26' : '#1b3a4b'}
+            strokeWidth={isSel ? 1.6 : 0.8}
+          />
+        )}
+        <text
+          x={labelPoint.x}
+          y={labelPoint.y}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          className="svg-label"
+          fontSize={fitted.fontSize}
+          transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
+        >
+          {fitted.text}
+        </text>
+        {isSinkSku(item) && (
+          <ellipse cx={cx} cy={cy + 2} rx={Math.min(8, item.widthIn / 4)} ry={5} fill="none" stroke="#1d6f9f" strokeWidth={0.7} />
+        )}
+      </g>
+    )
+  }
+
+  const ghostDepth = ghost && (layer === 'upper' || (ghost.upper && !ghost.lower)) ? 12 : 24
+  const showGhost = Boolean(ghost && ghostVisibleOnPlanLayer(ghost, layer))
 
   return (
     <>
@@ -121,8 +210,9 @@ export function PlanView({
       viewBox={formatViewBox(zoom.viewBox)}
       preserveAspectRatio="xMidYMid meet"
       role="img"
-      aria-label="Top-down cabinet plan"
-      data-testid={zoomable ? 'plan-svg' : undefined}
+      aria-label={planAriaLabel(layer)}
+      data-testid={planTestId(zoomable, layer)}
+      data-layer={layer}
       data-scale={zoom.zoom.scale}
       {...zoom.svgHandlers}
     >
@@ -171,7 +261,7 @@ export function PlanView({
                 </g>
               )
             })}
-            {!outlineOnly && wall.items.filter((item) => itemOccupiesRun(item, 'upper') && !itemOccupiesRun(item, 'lower')).map((item) => {
+            {!outlineOnly && layer === 'all' && wall.items.filter((item) => itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')).map((item) => {
               const sku = getSku(item.sku)
               const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, { ...item, depthIn: item.depthIn || 12 }, true)
               if (!fp) return null
@@ -180,6 +270,7 @@ export function PlanView({
                 <polygon
                   key={`u-${item.id}`}
                   className="zoom-item draggable"
+                  data-sku={item.sku}
                   points={poly(fp.points)}
                   fill="none"
                   stroke={isSel ? '#c45c26' : '#5b7c8d'}
@@ -195,72 +286,21 @@ export function PlanView({
                 />
               )
             })}
-            {!outlineOnly && wall.items.filter((item) => itemOccupiesRun(item, 'lower')).map((item) => {
-              const sku = getSku(item.sku)
-              const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, false)
-              if (!fp) return null
-              const isSel = selected?.itemId === item.id
-              const filler = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
-              const cx = fp.points.reduce((s, p) => s + p.x, 0) / fp.points.length
-              const cy = fp.points.reduce((s, p) => s + p.y, 0) / fp.points.length
-              const fixture = isBathFixtureSku(item.sku)
-              const labelDepth = fixture
-                ? Math.min(6, Math.max(3, (item.depthIn || 24) * 0.18))
-                : filler && item.widthIn <= 6
-                  ? Math.max(item.depthIn || 24, 18) + 8
-                  : null
-              const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
-              const fitted = fitBoxLabel(filler ? item.label ?? `F ${item.widthIn}"` : item.sku, Math.max(item.widthIn, 6))
-              const verticalWall = Math.abs(wall.dirY) > 0.5
-              return (
-                <g
-                  key={item.id}
-                  className="zoom-item draggable"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onSelectWall(wall.id)
-                    onSelectItem({ wallId: wall.id, itemId: item.id })
-                  }}
-                  onPointerDown={(e) => startItem({ wallId: wall.id, itemId: item.id }, e)}
-                >
-                  {fixture ? (
-                    <BathFixturePlan wall={wall} item={item} selected={isSel} />
-                  ) : (
-                    <polygon
-                      points={poly(fp.points)}
-                      fill={filler ? '#f3d2a2' : sku?.isAppliance ? '#d9e4ea' : '#efe4cc'}
-                      stroke={isSel ? '#c45c26' : '#1b3a4b'}
-                      strokeWidth={isSel ? 1.6 : 0.8}
-                    />
-                  )}
-                  <text
-                    x={labelPoint.x}
-                    y={labelPoint.y}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    className="svg-label"
-                    fontSize={fitted.fontSize}
-                    transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
-                  >
-                    {fitted.text}
-                  </text>
-                  {isSinkSku(item) && (
-                    <ellipse cx={cx} cy={cy + 2} rx={Math.min(8, item.widthIn / 4)} ry={5} fill="none" stroke="#1d6f9f" strokeWidth={0.7} />
-                  )}
-                </g>
-              )
-            })}
+            {!outlineOnly && (layer === 'all'
+              ? wall.items.filter((item) => itemVisibleOnPlanLayer(item, 'lower'))
+              : planLayerItems(wall.items, layer)
+            ).map((item) => renderFilledItem(wall, item))}
           </g>
         )
       })}
-      {ghost && layout.walls.filter((wall) => wall.id === ghost.wallId).map((wall) => {
+      {showGhost && ghost && layout.walls.filter((wall) => wall.id === ghost.wallId).map((wall) => {
         const p1 = wallPoint(wall, ghost.offsetIn, 0)
         const p2 = wallPoint(wall, ghost.offsetIn + ghost.widthIn, 0)
-        const p3 = wallPoint(wall, ghost.offsetIn + ghost.widthIn, 24)
-        const p4 = wallPoint(wall, ghost.offsetIn, 24)
+        const p3 = wallPoint(wall, ghost.offsetIn + ghost.widthIn, ghostDepth)
+        const p4 = wallPoint(wall, ghost.offsetIn, ghostDepth)
         return <polygon key="ghost" points={poly([p1, p2, p3, p4])} fill="rgba(196,92,38,0.25)" stroke="#c45c26" strokeDasharray="2 1.5" />
       })}
-      {ghost && ghost.wallId === 'island' && layout.island?.enabled && (() => {
+      {showGhost && ghost && ghost.wallId === 'island' && showIsland && layout.island?.enabled && (() => {
         const rect = islandItemPlanRect(layout.island, ghost.offsetIn, ghost.widthIn, layout.island.depthIn)
         return (
           <rect
@@ -277,7 +317,7 @@ export function PlanView({
       {badge && (
         <text x={bounds.x + 8} y={bounds.y + 10} className="svg-label" fontSize={4.2}>{badge}</text>
       )}
-      {layout.island?.enabled && (() => {
+      {showIsland && layout.island?.enabled && (() => {
         const island = layout.island
         const box = islandPlanBox(island)
         const rotation = islandRotation(island)
@@ -309,6 +349,7 @@ export function PlanView({
               <g
                 key={item.id}
                 className="zoom-item draggable"
+                data-sku={item.sku}
                 onClick={(e) => {
                   e.stopPropagation()
                   onSelectWall('island')
@@ -353,7 +394,7 @@ export function PlanView({
         </g>
         )
       })()}
-      {!outlineOnly && walks.map((walk) => (
+      {!outlineOnly && showWalkways && walks.map((walk) => (
         <g key={walk.id} className="plan-walk">
           <line
             x1={walk.x1}

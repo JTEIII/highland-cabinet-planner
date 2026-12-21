@@ -6,7 +6,16 @@ import { applianceBom, bathFixtureBom, bomToCsv, bomToTsv, buildBom, highlandOrd
 import { skuDimsLabel } from './lib/catalog'
 import { collectWarnings } from './lib/collisions'
 import { fillerCapNotice, STANDARD_FILLER_SKUS } from './lib/fillers'
-import { islandAsWall, islandOrientationLabel, largestGap, runMath, snapAlongRun } from './lib/geometry'
+import {
+  islandAsWall,
+  islandOrientationLabel,
+  largestGap,
+  planGhostRunsForItem,
+  planGhostRunsForSku,
+  runMath,
+  snapAlongRun,
+  type PlanGhost,
+} from './lib/geometry'
 import { formatInches, parseInches } from './lib/inches'
 import { formatRunReadout } from './lib/readout'
 import {
@@ -205,9 +214,10 @@ export default function App() {
   const [viewEpoch, setViewEpoch] = useState(0)
   const [shareFallback, setShareFallback] = useState<string | null>(null)
   const [badge, setBadge] = useState<string | null>(null)
-  const [ghost, setGhost] = useState<{ wallId: string; offsetIn: number; widthIn: number } | null>(null)
+  const [ghost, setGhost] = useState<PlanGhost | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const planRef = useRef<SVGSVGElement>(null)
+  const planLowerSvgRef = useRef<SVGSVGElement>(null)
+  const planUpperSvgRef = useRef<SVGSVGElement>(null)
   const elevRef = useRef<SVGSVGElement>(null)
   const layoutRef = useRef(layout)
   const wallIdRef = useRef(wallId)
@@ -432,13 +442,23 @@ export default function App() {
       if (!pt) return null
       return snapAlongRun(pt.x - 10 - widthIn / 2, widthIn, host.lengthIn, anchors)
     }
-    if (hitSvg(planRef.current, clientX, clientY) && planRef.current) {
-      const pt = svgPoint(planRef.current, clientX, clientY)
-      if (!pt) return null
-      const along = (pt.x - host.originX) * host.dirX + (pt.y - host.originY) * host.dirY
-      return snapAlongRun(along - widthIn / 2, widthIn, host.lengthIn, anchors)
+    for (const svg of [planLowerSvgRef.current, planUpperSvgRef.current]) {
+      if (hitSvg(svg, clientX, clientY) && svg) {
+        const pt = svgPoint(svg, clientX, clientY)
+        if (!pt) return null
+        const along = (pt.x - host.originX) * host.dirX + (pt.y - host.originY) * host.dirY
+        return snapAlongRun(along - widthIn / 2, widthIn, host.lengthIn, anchors)
+      }
     }
     return null
+  }
+
+  const ghostRunsForDrag = (drag: DragState): { lower: boolean; upper: boolean } => {
+    if (drag.kind === 'opening') return { lower: true, upper: true }
+    if (drag.kind === 'tray') return planGhostRunsForSku(drag.sku, drag.run)
+    const current = layoutRef.current
+    const item = (drag.wallId === 'island' ? current.island?.items : current.walls.find((w) => w.id === drag.wallId)?.items)?.find((row) => row.id === drag.itemId)
+    return item ? planGhostRunsForItem(item) : { lower: true, upper: false }
   }
 
     const applyDragOffset = (drag: DragState, offset: number) => {
@@ -476,7 +496,7 @@ export default function App() {
       const offset = offsetFromPointer(event.clientX, event.clientY, drag.widthIn)
       const host = hostWall(layoutRef.current, wallIdRef.current)
       if (offset == null || !host) return
-      setGhost({ wallId: host.id, offsetIn: offset, widthIn: drag.widthIn })
+      setGhost({ wallId: host.id, offsetIn: offset, widthIn: drag.widthIn, ...ghostRunsForDrag(drag) })
       setBadge(`${formatInches(offset)} from corner`)
       if (drag.kind !== 'tray') applyDragOffset(drag, offset)
     }
@@ -821,8 +841,9 @@ export default function App() {
           <div className="views">
             <div className="view-card">
               <PlanView
-                key={`plan-${layout.id}-${viewEpoch}`}
-                title="Plan"
+                key={`plan-lower-${layout.id}-${viewEpoch}`}
+                title="Top-Down · Base"
+                layer="lower"
                 zoomable
                 layout={layout}
                 selected={selected}
@@ -831,7 +852,7 @@ export default function App() {
                 onSelectItem={setSelected}
                 ghost={ghost}
                 badge={badge}
-                onSvgChange={(node) => { planRef.current = node }}
+                onSvgChange={(node) => { planLowerSvgRef.current = node }}
                 onItemPointerDown={startItemDrag}
                 onOpeningPointerDown={startOpeningDrag}
                 onCancelDrag={cancelDrag}
@@ -911,11 +932,12 @@ export default function App() {
               {capNotice && <p className="cap-note">{capNotice}</p>}
             </div>
           )}
-          <div className="views">
+          <div className="views views-stack">
             <div className="view-card">
               <PlanView
-                key={`plan-${layout.id}-${viewEpoch}`}
-                title="Top-Down Plan"
+                key={`plan-lower-${layout.id}-${viewEpoch}`}
+                title="Top-Down · Base"
+                layer="lower"
                 zoomable
                 layout={layout}
                 selected={selected}
@@ -924,7 +946,26 @@ export default function App() {
                 onSelectItem={setSelected}
                 ghost={ghost}
                 badge={badge}
-                onSvgChange={(node) => { planRef.current = node }}
+                onSvgChange={(node) => { planLowerSvgRef.current = node }}
+                onItemPointerDown={startItemDrag}
+                onOpeningPointerDown={startOpeningDrag}
+                onCancelDrag={cancelDrag}
+              />
+            </div>
+            <div className="view-card">
+              <PlanView
+                key={`plan-upper-${layout.id}-${viewEpoch}`}
+                title="Top-Down · Uppers"
+                layer="upper"
+                zoomable
+                layout={layout}
+                selected={selected}
+                selectedWallId={hostId}
+                onSelectWall={setWallId}
+                onSelectItem={setSelected}
+                ghost={ghost}
+                badge={badge}
+                onSvgChange={(node) => { planUpperSvgRef.current = node }}
                 onItemPointerDown={startItemDrag}
                 onOpeningPointerDown={startOpeningDrag}
                 onCancelDrag={cancelDrag}
@@ -1026,6 +1067,32 @@ export default function App() {
             <p className="lead">Print the plan, wall elevations, dimensions, and appliance callouts for the crew.</p>
             <button type="button" onClick={() => window.print()}>Print 2D Crew Sheet</button>
           </div>
+          <div className="views views-stack">
+            <div className="view-card">
+              <PlanView
+                title="Top-Down · Base"
+                layer="lower"
+                layout={layout}
+                selected={null}
+                selectedWallId=""
+                onSelectWall={() => undefined}
+                onSelectItem={() => undefined}
+                zoomable={false}
+              />
+            </div>
+            <div className="view-card">
+              <PlanView
+                title="Top-Down · Uppers"
+                layer="upper"
+                layout={layout}
+                selected={null}
+                selectedWallId=""
+                onSelectWall={() => undefined}
+                onSelectItem={() => undefined}
+                zoomable={false}
+              />
+            </div>
+          </div>
           <div className="panel parts-panel" data-testid="parts-list">
             <div className="parts-head">
               <h2>Ready-to-Order Highland SKU + Filler List</h2>
@@ -1078,8 +1145,12 @@ export default function App() {
         <h1>{layout.name}</h1>
         <p>{DOOR_STYLES.find((s) => s.finish === layout.finish)?.code} · {layout.finish} · Ceiling {formatInches(layout.room.ceilingHeightIn)} · Uppers {formatInches(layout.room.upperHeightIn)}</p>
         <div className="print-card">
-        <h2>Top-Down Plan</h2>
-        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} />
+        <h2>Top-Down · Base</h2>
+        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" />
+        </div>
+        <div className="print-card">
+        <h2>Top-Down · Uppers</h2>
+        <PlanView layout={layout} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" />
         </div>
         {layout.walls.map((w) => (
           <div key={w.id} className="print-card">

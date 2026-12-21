@@ -82,6 +82,74 @@ export function itemOccupiesRun(item: PlacedItem, run: RunKind): boolean {
   return sku.placement === run
 }
 
+export type PlanLayer = 'all' | 'lower' | 'upper'
+
+export interface PlanGhost {
+  wallId: string
+  offsetIn: number
+  widthIn: number
+  lower: boolean
+  upper: boolean
+}
+
+function planSkuCode(item: PlacedItem): string {
+  if (item.stockSku) return item.stockSku
+  if (item.sku.startsWith('CUT-')) return item.sku.slice(4)
+  return item.sku
+}
+
+/** Tall pantries, fridge panels, and the fridge footprint block both plan runs. */
+export function isTallPlanBlocker(item: PlacedItem): boolean {
+  const code = planSkuCode(item)
+  const sku = getSku(code)
+  return sku?.placement === 'both' || code === 'FRIDGE36' || code.startsWith('REP') || item.sku === 'FRIDGE36' || item.sku.startsWith('REP')
+}
+
+export function itemOccupiesPlanRun(item: PlacedItem, run: RunKind): boolean {
+  if (isTallPlanBlocker(item)) return true
+  return itemOccupiesRun(item, run)
+}
+
+export function itemVisibleOnPlanLayer(item: PlacedItem, layer: PlanLayer): boolean {
+  if (layer === 'all') return itemOccupiesPlanRun(item, 'lower') || itemOccupiesPlanRun(item, 'upper')
+  if (layer === 'lower') return itemOccupiesPlanRun(item, 'lower')
+  return itemOccupiesPlanRun(item, 'upper')
+}
+
+export function planLayerItems(items: PlacedItem[], layer: PlanLayer): PlacedItem[] {
+  return items.filter((item) => itemVisibleOnPlanLayer(item, layer))
+}
+
+export function planLayerShowsIsland(layer: PlanLayer): boolean {
+  return layer !== 'upper'
+}
+
+export function planLayerShowsWalkways(layer: PlanLayer): boolean {
+  return layer !== 'upper'
+}
+
+export function ghostVisibleOnPlanLayer(ghost: Pick<PlanGhost, 'wallId' | 'lower' | 'upper'>, layer: PlanLayer): boolean {
+  if (ghost.wallId === 'island') return planLayerShowsIsland(layer)
+  if (layer === 'all') return true
+  if (layer === 'lower') return ghost.lower
+  return ghost.upper
+}
+
+export function planGhostRunsForSku(code: string, run: RunKind): { lower: boolean; upper: boolean } {
+  const sku = getSku(code)
+  const tall = sku?.placement === 'both' || code === 'FRIDGE36' || code.startsWith('REP')
+  if (tall) return { lower: true, upper: true }
+  if (run === 'upper' || sku?.placement === 'upper') return { lower: false, upper: true }
+  return { lower: true, upper: false }
+}
+
+export function planGhostRunsForItem(item: PlacedItem): { lower: boolean; upper: boolean } {
+  return {
+    lower: itemVisibleOnPlanLayer(item, 'lower'),
+    upper: itemVisibleOnPlanLayer(item, 'upper'),
+  }
+}
+
 export function cornerEndForItem(wall: Wall, item: PlacedItem): 'start' | 'end' | null {
   const sku = getSku(item.sku)
   if (!sku?.isCorner) return null
