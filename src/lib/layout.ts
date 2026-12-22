@@ -145,6 +145,29 @@ export function placeCustomFiller(layout: Layout, wallId: string, cutWidthIn: nu
   return updateWall(layout, wallId, (w) => ({ ...w, items: [...w.items, item] }))
 }
 
+export function fillIslandGap(layout: Layout): Layout {
+  if (!layout.island?.enabled) return layout
+  const used = layout.island.items.reduce((sum, item) => sum + item.widthIn, 0)
+  const gap = snapInches(layout.island.widthIn - used)
+  if (gap < 0.5) return layout
+  const spec = fillerForGap(gap, 'lower', layout.room.upperHeightIn)
+  if (!spec) return layout
+  if (used + spec.cutWidthIn > layout.island.widthIn + 0.01) return layout
+  const item: PlacedItem = {
+    id: newId('item'),
+    sku: spec.custom ? spec.sku : spec.stockSku,
+    run: 'lower',
+    offsetIn: snapInches(Math.min(used, Math.max(0, layout.island.widthIn - spec.cutWidthIn))),
+    widthIn: spec.cutWidthIn,
+    heightIn: spec.heightIn,
+    depthIn: spec.depthIn,
+    stockSku: spec.stockSku,
+    cutWidthIn: spec.cutWidthIn,
+    label: spec.label,
+  }
+  return { ...layout, island: { ...layout.island, items: [...layout.island.items, item] } }
+}
+
 export function fillRemainingGap(layout: Layout, wallId: string, run: RunKind): Layout {
   const wall = layout.walls.find((w) => w.id === wallId)
   if (!wall) return layout

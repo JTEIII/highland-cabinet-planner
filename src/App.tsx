@@ -23,6 +23,7 @@ import { formatRunReadout } from './lib/readout'
 import {
   addOpening,
   deleteItem,
+  fillIslandGap,
   fillRemainingGap,
   moveItem,
   placeCustomFiller,
@@ -1125,7 +1126,7 @@ export default function App() {
               <div className={lowerMath.over ? 'over' : ''}>{formatRunReadout('Lower', lowerMath, islandSelected ? 'Island' : 'Wall')}</div>
               {upperMath && <div className={upperMath.over ? 'over' : ''}>{formatRunReadout('Upper', upperMath)}</div>}
               <div className="math-actions">
-                <button type="button" onClick={() => { if (islandSelected) { const gap = lowerGap?.widthIn ?? 0; if (gap >= 0.5) patch(placeIslandFiller(layout, Math.min(gap, 6))) } else if (wall) patch(fillRemainingGap(layout, wall.id, 'lower')) }}>Fill remaining gap · lower</button>
+                <button type="button" onClick={() => { if (islandSelected) patch(fillIslandGap(layout)); else if (wall) patch(fillRemainingGap(layout, wall.id, 'lower')) }}>Fill remaining gap · lower</button>
                 {wall && <button type="button" onClick={() => patch(fillRemainingGap(layout, wall.id, 'upper'))}>Fill remaining gap · upper</button>}
               </div>
               {capNotice && <p className="cap-note">{capNotice}</p>}

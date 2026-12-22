@@ -259,15 +259,18 @@ export function buildReviewCards(project: HouseProject, scope: 'house' | 'room',
       }))
     const crossRoom = scope === 'house' && consolidateFillerCuts(project.rooms.flatMap((entry) => collectFillerCuts(entry)))
       .some((piece) => piece.cuts.some((cut) => cut.roomId === layout.id) && new Set(piece.cuts.map((cut) => cut.roomId)).size > 1)
-    cards.push({
-      id: `${layout.id}-fillers`,
-      roomId: layout.id,
-      roomName: layout.name,
-      title: 'Fillers & Trim',
-      kind: 'fillers',
-      lines: [...fillerLines, ...trimLines],
-      ...(crossRoom ? { note: 'Combined across rooms in the finish summary above' } : {}),
-    })
+    const fillerCardLines = [...fillerLines, ...trimLines]
+    if (fillerCardLines.length > 0) {
+      cards.push({
+        id: `${layout.id}-fillers`,
+        roomId: layout.id,
+        roomName: layout.name,
+        title: 'Fillers & Trim',
+        kind: 'fillers',
+        lines: fillerCardLines,
+        ...(crossRoom ? { note: 'Combined across rooms in the finish summary above' } : {}),
+      })
+    }
   }
   return cards
 }

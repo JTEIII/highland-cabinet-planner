@@ -73,13 +73,18 @@ export function findCornerLinks(walls: Wall[]): CornerLink[] {
 
 export function itemOccupiesRun(item: PlacedItem, run: RunKind): boolean {
   const sku = getSku(item.sku.startsWith('CUT-') ? item.stockSku ?? item.sku : item.sku)
+  if (sku?.placement === 'both') return true
   if (item.sku.startsWith('CUT-') || item.stockSku) {
     return item.run === run
   }
   if (!sku) return item.run === run
-  if (sku.placement === 'both') return true
   if (sku.placement === 'none') return false
-  return sku.placement === run
+  return item.run === run
+}
+
+/** Upper-only plan drawing: occupies the upper run and not the lower run. */
+export function itemDrawsAsUpper(item: PlacedItem): boolean {
+  return itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')
 }
 
 export type PlanLayer = 'all' | 'lower' | 'upper'
@@ -139,7 +144,7 @@ export function planGhostRunsForSku(code: string, run: RunKind): { lower: boolea
   const sku = getSku(code)
   const tall = sku?.placement === 'both' || code === 'FRIDGE36' || code.startsWith('REP')
   if (tall) return { lower: true, upper: true }
-  if (run === 'upper' || sku?.placement === 'upper') return { lower: false, upper: true }
+  if (run === 'upper') return { lower: false, upper: true }
   return { lower: true, upper: false }
 }
 
@@ -263,11 +268,12 @@ export function cornerFootprint(wall: Wall, item: PlacedItem, layout: Layout): F
   const along = item.widthIn
   const adj = sku.cornerAlongAdjacentIn ?? along
   const depth = item.depthIn || 24
-  if (!end) return itemFootprint(wall, item, sku.placement === 'upper')
+  const dashed = itemDrawsAsUpper(item)
+  if (!end) return itemFootprint(wall, item, dashed)
   const link = findCornerLinks(layout.walls).find((l) => l.wallId === wall.id && l.end === end)
   const other = link ? layout.walls.find((w) => w.id === link.otherWallId) : undefined
   if (!other || !link) {
-    return itemFootprint(wall, { ...item, widthIn: along, depthIn: Math.max(depth, adj) }, sku.placement === 'upper')
+    return itemFootprint(wall, { ...item, widthIn: along, depthIn: Math.max(depth, adj) }, dashed)
   }
   const origin = wallEndPoint(wall, end)
   const wallSign = end === 'start' ? 1 : -1
@@ -286,7 +292,7 @@ export function cornerFootprint(wall: Wall, item: PlacedItem, layout: Layout): F
   })
 
   if (sku.code.startsWith('BBC') || sku.code.startsWith('WBC')) {
-    return itemFootprint(wall, item, sku.placement === 'upper')
+    return itemFootprint(wall, item, dashed)
   }
 
   if (sku.code.startsWith('WDC')) {
@@ -301,7 +307,7 @@ export function cornerFootprint(wall: Wall, item: PlacedItem, layout: Layout): F
         alongOther(adj),
       ],
       depthIn: depth,
-      dashed: true,
+      dashed,
     }
   }
 
@@ -320,7 +326,7 @@ export function cornerFootprint(wall: Wall, item: PlacedItem, layout: Layout): F
       alongOther(adj),
     ],
     depthIn: depth,
-    dashed: sku.placement === 'upper',
+    dashed,
   }
 }
 
@@ -410,7 +416,7 @@ export function planBounds(layout: Layout): PlanRect {
     push(b.x + wall.inwardX * 30, b.y + wall.inwardY * 30)
     for (const item of wall.items) {
       const sku = getSku(item.sku)
-      const footprint = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, sku?.placement === 'upper')
+      const footprint = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, itemDrawsAsUpper(item))
       if (!footprint) continue
       for (const point of footprint.points) push(point.x, point.y)
     }
@@ -629,7 +635,7 @@ export function elevationBoxes(wall: Wall, room: RoomSettings): ElevationBox[] {
       })
       continue
     }
-    if (item.run === 'upper' || sku?.placement === 'upper') {
+    if (item.run === 'upper') {
       if (item.sku === 'OTR30' || item.sku === 'HOOD30') {
         const cooktop = room.counterHeightIn
         const clearance = item.sku === 'OTR30' ? 18 : 24
