@@ -18,6 +18,7 @@ import {
   snapAlongRun,
   type PlanGhost,
 } from './lib/geometry'
+import { elevationOffsetFromSvgX } from './lib/elevationLayout'
 import { formatInches, parseInches } from './lib/inches'
 import { formatRunReadout } from './lib/readout'
 import {
@@ -558,7 +559,7 @@ export default function App() {
     if (hitSvg(elevRef.current, clientX, clientY) && elevRef.current) {
       const pt = svgPoint(elevRef.current, clientX, clientY)
       if (!pt) return null
-      return snapAlongRun(pt.x - 10 - widthIn / 2, widthIn, host.lengthIn, anchors)
+      return snapAlongRun(elevationOffsetFromSvgX(pt.x, widthIn), widthIn, host.lengthIn, anchors)
     }
     for (const svg of [planLowerSvgRef.current, planUpperSvgRef.current]) {
       if (hitSvg(svg, clientX, clientY) && svg) {
@@ -1316,47 +1317,51 @@ export default function App() {
       </footer>
 
       <section className="print-sheet">
-        <h1>{project.name}</h1>
-        <p>{project.rooms.length} room{project.rooms.length === 1 ? '' : 's'} · Default finish {project.defaultFinish}</p>
-        {project.rooms.map((room) => (
+        {project.rooms.map((room, roomIndex) => (
           <div key={room.id} className="print-room">
-            <h2>{room.name}</h2>
-            <p>{finishCode(room.finish)} · {room.finish}{upperFinishOf(room) !== room.finish ? ` · Uppers ${finishCode(upperFinishOf(room))} · ${upperFinishOf(room)}` : ''} · Ceiling {formatInches(room.room.ceilingHeightIn)} · Uppers {formatInches(room.room.upperHeightIn)}</p>
-            <div className="print-card">
-              <h2>Top-Down · Base</h2>
+            <div className="print-diagram">
+              {roomIndex === 0 && (
+                <>
+                  <h1>{project.name}</h1>
+                  <p className="print-meta">{project.rooms.length} room{project.rooms.length === 1 ? '' : 's'} · Default finish {project.defaultFinish}</p>
+                </>
+              )}
+              <h2>{room.name}</h2>
+              <p className="print-meta">{finishCode(room.finish)} · {room.finish}{upperFinishOf(room) !== room.finish ? ` · Uppers ${finishCode(upperFinishOf(room))} · ${upperFinishOf(room)}` : ''} · Ceiling {formatInches(room.room.ceilingHeightIn)} · Uppers {formatInches(room.room.upperHeightIn)}</p>
+              <h3>Top-Down · Base</h3>
               <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" />
             </div>
             {roomHasUpperItems(room) && (
-              <div className="print-card">
-                <h2>Top-Down · Uppers</h2>
+              <div className="print-diagram">
+                <h2>{room.name} · Top-Down · Uppers</h2>
                 <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" />
               </div>
             )}
-            {room.walls.map((w) => (
-              <div key={w.id} className="print-card">
+            {room.walls.map((w, wallIndex) => (
+              <div key={w.id} className="print-diagram">
                 <h2>{room.name} · {w.name} Elevation</h2>
                 <ElevationView layout={room} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} />
-                <p>
+                <p className="print-caption">
                   {w.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}
                   {w.openings.length > 0 ? ` · ${w.openings.map((op) => `${op.kind} ${formatInches(op.widthIn)} @ ${formatInches(op.offsetIn)}`).join(' · ')}` : ''}
                 </p>
+                {wallIndex === room.walls.length - 1 && room.island?.enabled && (
+                  <p className="print-caption">Island {formatInches(room.island.widthIn)} × {formatInches(room.island.depthIn)} · {islandOrientationLabel(room.island)}: {room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
+                )}
               </div>
             ))}
-            {room.island?.enabled && (
-              <p>Island {formatInches(room.island.widthIn)} × {formatInches(room.island.depthIn)} · {islandOrientationLabel(room.island)}: {room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
-            )}
           </div>
         ))}
-        <div className="print-card">
-        <h2>Whole-house parts & filler cut list</h2>
-        <table>
-          <thead><tr><th>Finish</th><th>Portal SKU</th><th>Catalog SKU</th><th>Qty</th><th>Rooms</th><th>Notes</th></tr></thead>
-          <tbody>
-            {projectBom.map((row) => (
-              <tr key={`p-${row.finish}-${row.portalSku}-${row.notes.join()}`}><td>{row.finish}</td><td>{row.portalSku}</td><td>{row.catalogSku}</td><td>{row.qty}</td><td>{row.roomBreakdown}</td><td>{row.notes.join('; ') || row.description}</td></tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="print-parts">
+          <h2>Whole-house parts & filler cut list</h2>
+          <table>
+            <thead><tr><th>Finish</th><th>Portal SKU</th><th>Catalog SKU</th><th>Qty</th><th>Rooms</th><th>Notes</th></tr></thead>
+            <tbody>
+              {projectBom.map((row) => (
+                <tr key={`p-${row.finish}-${row.portalSku}-${row.notes.join()}`}><td>{row.finish}</td><td>{row.portalSku}</td><td>{row.catalogSku}</td><td>{row.qty}</td><td>{row.roomBreakdown}</td><td>{row.notes.join('; ') || row.description}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
     </div>

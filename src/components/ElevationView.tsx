@@ -5,6 +5,14 @@ import { ZoomBar } from './ZoomBar'
 import { formatViewBox } from '../lib/zoom'
 import { getSku, isBathFixtureSku } from '../lib/catalog'
 import { elevationBoxes, hoodClearance, openingRect } from '../lib/geometry'
+import {
+  dimensionTicks,
+  ELEVATION_PAD_X,
+  ELEVATION_PAD_Y,
+  elevationTickAnchor,
+  elevationTickShowsLabel,
+  elevationViewSize,
+} from '../lib/elevationLayout'
 import { formatInches } from '../lib/inches'
 import { fitBoxLabel } from '../lib/labels'
 import { upperBottomIn, upperTopIn } from '../lib/rooms'
@@ -32,20 +40,11 @@ function counterSpans(wall: Wall): { start: number; end: number }[] {
     .sort((a, b) => a.start - b.start)
 }
 
-function dimensionTicks(lengthIn: number): number[] {
-  const step = lengthIn > 144 ? 24 : 12
-  const ticks = [0]
-  for (let mark = step; mark < lengthIn - 0.01; mark += step) ticks.push(mark)
-  if (ticks[ticks.length - 1] !== lengthIn) ticks.push(lengthIn)
-  return ticks
-}
-
 export function ElevationView({ layout, wall, selected, onSelectItem, ghost = null, badge = null, onItemPointerDown, onOpeningPointerDown, onSvgChange, title, zoomable = false, onCancelDrag }: Props) {
   const room = layout.room
-  const padX = 10
-  const padY = 12
-  const width = wall.lengthIn + padX * 2
-  const height = room.ceilingHeightIn + padY * 2 + 22
+  const padX = ELEVATION_PAD_X
+  const padY = ELEVATION_PAD_Y
+  const { width, height } = elevationViewSize(wall.lengthIn, room.ceilingHeightIn)
   const boxes = elevationBoxes(wall, room)
   const hood = hoodClearance(wall, room)
   const upperBottom = upperBottomIn(room)
@@ -322,8 +321,8 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
       {dimensionTicks(wall.lengthIn).map((tick) => (
         <g key={`tick-${tick}`}>
           <line x1={padX + tick} y1={dimY - 2.2} x2={padX + tick} y2={dimY + 2.2} stroke="#1b3a4b" strokeWidth={0.6} />
-          {(tick === 0 || tick === wall.lengthIn || tick % 24 === 0) && (
-            <text x={padX + tick} y={dimY + 7} textAnchor="middle" className="svg-tiny">
+          {elevationTickShowsLabel(tick, wall.lengthIn) && (
+            <text x={padX + tick} y={dimY + 7} textAnchor={elevationTickAnchor(tick, wall.lengthIn)} className="svg-tiny">
               {formatInches(tick)}
             </text>
           )}
