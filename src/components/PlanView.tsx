@@ -26,6 +26,7 @@ import {
 import { formatInches } from '../lib/inches'
 import { isSinkSku } from '../lib/geometry'
 import { fitBoxLabel } from '../lib/labels'
+import { islandItemFill, planItemLabelText } from '../lib/planLabels'
 import type { Layout, PlacedItem, Selection, Wall } from '../lib/types'
 
 interface Props {
@@ -341,10 +342,12 @@ export function PlanView({
           {!outlineOnly && island.items.map((item) => {
             const depth = Math.min(item.depthIn || 24, island.depthIn)
             const rect = islandItemPlanRect(island, item.offsetIn, item.widthIn, depth)
-            const fitted = fitBoxLabel(item.label ?? item.sku, item.widthIn)
+            const fitted = fitBoxLabel(planItemLabelText(item), Math.max(item.widthIn, 6))
             const isSel = selected?.itemId === item.id
             const cx = rect.x + rect.w / 2
             const cy = rect.y + rect.h / 2
+            const sinkRx = Math.min(8, item.widthIn / 4, (vertical ? rect.h : rect.w) / 2 - 1)
+            const sinkRy = Math.min(5, (vertical ? rect.w : rect.h) / 2 - 1)
             return (
               <g
                 key={item.id}
@@ -362,7 +365,7 @@ export function PlanView({
                   y={rect.y}
                   width={rect.w}
                   height={rect.h}
-                  fill={item.stockSku ? '#f3d2a2' : '#e7d7b4'}
+                  fill={islandItemFill(item)}
                   stroke={isSel ? '#c45c26' : '#1b3a4b'}
                   strokeWidth={isSel ? 1.4 : 0.7}
                 />
@@ -377,6 +380,17 @@ export function PlanView({
                 >
                   {fitted.text}
                 </text>
+                {isSinkSku(item) && (
+                  <ellipse
+                    cx={cx}
+                    cy={cy}
+                    rx={Math.max(2, vertical ? sinkRy : sinkRx)}
+                    ry={Math.max(2, vertical ? sinkRx : sinkRy)}
+                    fill="none"
+                    stroke="#1d6f9f"
+                    strokeWidth={0.7}
+                  />
+                )}
               </g>
             )
           })}
