@@ -1,3 +1,4 @@
+import { applyDefaultWallFillers } from './defaultFillers'
 import { newId } from './ids'
 import type { Island, IslandRotation, Layout, RoomPresetId, RoomSettings, UpperHeight, Wall, WallRole } from './types'
 
@@ -217,7 +218,7 @@ export function createLayoutFromPreset(preset: RoomPresetId, name?: string): Lay
   const walls = seeds.walls.map(wallFromSeed)
   const island = seeds.island ? defaultIsland() : null
   const geo = layoutWallGeometry(walls, island)
-  return {
+  return applyDefaultWallFillers({
     version: 1,
     id: newId('layout'),
     name: name ?? ROOM_PRESETS.find((p) => p.id === preset)?.label ?? 'Layout',
@@ -226,7 +227,7 @@ export function createLayoutFromPreset(preset: RoomPresetId, name?: string): Lay
     room,
     walls: geo.walls,
     island: geo.island?.enabled ? centerIslandInRoom(geo.walls, geo.island) : geo.island,
-  }
+  })
 }
 
 export function applyUpperHeight(layout: Layout, upperHeightIn: UpperHeight): Layout {

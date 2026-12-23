@@ -651,7 +651,9 @@ export function elevationBoxes(wall: Wall, room: RoomSettings): ElevationBox[] {
         })
         continue
       }
-      const h = item.heightIn || room.upperHeightIn
+      const stored = item.heightIn || room.upperHeightIn
+      // Short upper fillers, including 24" over-fridge cuts, stay at their stored height and hang from the top of the upper run.
+      const h = isFiller && item.heightIn > 0 && item.heightIn < room.upperHeightIn ? item.heightIn : stored
       const top = upperTop
       boxes.push({
         item,

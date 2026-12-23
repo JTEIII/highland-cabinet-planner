@@ -315,6 +315,9 @@ export function switchUpperHeight(layout: Layout, upperHeightIn: UpperHeight): L
       ...wall,
       items: wall.items.map((item) => {
         const catalog = getSku(item.stockSku ?? item.sku)
+        if (item.run === 'upper' && item.heightIn === 24 && (item.stockSku === 'WF330' || item.sku === 'CUT-WF330')) {
+          return item
+        }
         if (item.run === 'upper' && (item.stockSku?.startsWith('WF') || item.sku.startsWith('WF'))) {
           const stock = (item.stockSku ?? item.sku).replace(/WF([36])(30|36|42)/, `WF$1${upperHeightIn}`)
           return {

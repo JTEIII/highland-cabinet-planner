@@ -7,6 +7,7 @@ import { applianceBom, bathFixtureBom, buildBom, buildProjectBom } from './lib/b
 import { finishCode, upperFinishOf } from './lib/finishes'
 import { skuDimsLabel } from './lib/catalog'
 import { collectWarnings } from './lib/collisions'
+import { applyDefaultWallFillers, FRIDGE_BAY_SPACE_MESSAGE, fridgeBayCanPlace, placeFridgeBay } from './lib/defaultFillers'
 import { fillerCapNotice, STANDARD_FILLER_SKUS } from './lib/fillers'
 import {
   islandAsWall,
@@ -260,6 +261,7 @@ export default function App() {
   const [viewEpoch, setViewEpoch] = useState(0)
   const [shareFallback, setShareFallback] = useState<string | null>(null)
   const [badge, setBadge] = useState<string | null>(null)
+  const [fridgeNotice, setFridgeNotice] = useState<string | null>(null)
   const [ghost, setGhost] = useState<PlanGhost | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const planLowerSvgRef = useRef<SVGSVGElement>(null)
@@ -636,12 +638,24 @@ export default function App() {
           setLayout((prev) => {
             if (wallIdRef.current === 'island') return placeSkuOnIsland(prev, drag.sku, offset)
             const id = hostWall(prev, wallIdRef.current)?.id
-            return id ? placeSku(prev, id, drag.sku, drag.run, offset) : prev
+            if (!id) return prev
+            if (drag.sku === 'FRIDGE36') {
+              if (!fridgeBayCanPlace(prev, id, offset)) {
+                setFridgeNotice(FRIDGE_BAY_SPACE_MESSAGE)
+                return prev
+              }
+              setFridgeNotice(null)
+              return placeFridgeBay(prev, id, offset)
+            }
+            return applyDefaultWallFillers(placeSku(prev, id, drag.sku, drag.run, offset), id)
           })
         }
         return
       }
       if (offset != null) applyDragOffset(drag, offset)
+      if (drag.kind === 'item' && drag.wallId !== 'island') {
+        setLayout((prev) => applyDefaultWallFillers(prev, drag.wallId))
+      }
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -728,7 +742,16 @@ export default function App() {
       return
     }
     if (!wall) return
-    patch(placeSku(layout, wall.id, sku))
+    if (sku === 'FRIDGE36') {
+      if (!fridgeBayCanPlace(layout, wall.id)) {
+        setFridgeNotice(FRIDGE_BAY_SPACE_MESSAGE)
+        return
+      }
+      setFridgeNotice(null)
+      patch(placeFridgeBay(layout, wall.id))
+      return
+    }
+    patch(applyDefaultWallFillers(placeSku(layout, wall.id, sku), wall.id))
   }
 
   const placeStep2 = (id: (typeof STEP2_TOOLS)[number]['id'] | (typeof BATH_STEP2_TOOLS)[number]['id']) => {
@@ -739,6 +762,15 @@ export default function App() {
     }
     if (id === 'door') {
       patch(addOpening(layout, wall.id, { kind: 'door', offsetIn: 12, widthIn: 32, heightIn: 80, sillIn: 0 }))
+      return
+    }
+    if (id === 'FRIDGE36') {
+      if (!fridgeBayCanPlace(layout, wall.id)) {
+        setFridgeNotice(FRIDGE_BAY_SPACE_MESSAGE)
+        return
+      }
+      setFridgeNotice(null)
+      patch(placeFridgeBay(layout, wall.id))
       return
     }
     patch(placeSku(layout, wall.id, id))
@@ -1034,6 +1066,7 @@ export default function App() {
                 <button key={tool.id} type="button" onClick={() => placeStep2(tool.id)}>{tool.label}</button>
               ))}
             </div>
+            {fridgeNotice && <p className="cap-note" data-testid="fridge-bay-notice">{fridgeNotice}</p>}
           </div>
           <div className="views">
             <div className="view-card">
@@ -1127,10 +1160,27 @@ export default function App() {
               <div className={lowerMath.over ? 'over' : ''}>{formatRunReadout('Lower', lowerMath, islandSelected ? 'Island' : 'Wall')}</div>
               {upperMath && <div className={upperMath.over ? 'over' : ''}>{formatRunReadout('Upper', upperMath)}</div>}
               <div className="math-actions">
-                <button type="button" onClick={() => { if (islandSelected) patch(fillIslandGap(layout)); else if (wall) patch(fillRemainingGap(layout, wall.id, 'lower')) }}>Fill remaining gap · lower</button>
-                {wall && <button type="button" onClick={() => patch(fillRemainingGap(layout, wall.id, 'upper'))}>Fill remaining gap · upper</button>}
+                <button type="button" onClick={() => { if (islandSelected) patch(fillIslandGap(layout)); else if (wall) patch(fillRemainingGap(applyDefaultWallFillers(layout, wall.id), wall.id, 'lower')) }}>Fill remaining gap · lower</button>
+                {wall && <button type="button" onClick={() => patch(fillRemainingGap(applyDefaultWallFillers(layout, wall.id), wall.id, 'upper'))}>Fill remaining gap · upper</button>}
+                <button type="button" onClick={() => patch(applyDefaultWallFillers(layout))}>Add 1" wall fillers</button>
+                {wall && !islandSelected && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!fridgeBayCanPlace(layout, wall.id)) {
+                        setFridgeNotice(FRIDGE_BAY_SPACE_MESSAGE)
+                        return
+                      }
+                      setFridgeNotice(null)
+                      patch(placeFridgeBay(layout, wall.id))
+                    }}
+                  >
+                    Add 39" fridge bay
+                  </button>
+                )}
               </div>
               {capNotice && <p className="cap-note">{capNotice}</p>}
+              {fridgeNotice && <p className="cap-note" data-testid="fridge-bay-notice">{fridgeNotice}</p>}
             </div>
           )}
           <div className="views views-stack">

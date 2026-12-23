@@ -63,6 +63,8 @@ export function fillerHeightOf(item: PlacedItem, layout: Layout): FillerHeight |
   const stockSku = stockCodeOf(item)
   if (stockSku.startsWith('TF') || item.heightIn >= 84) return 96
   if (item.heightIn === 30 || item.heightIn === 36 || item.heightIn === 42) return item.heightIn
+  // 24" over-fridge cuts are ripped from 30" WF330 / WF630 stock.
+  if (item.heightIn === 24 && (stockSku === 'WF330' || stockSku === 'WF630')) return 30
   const fromStock = wallFillerHeight(stockSku)
   if (fromStock) return fromStock
   if (item.run === 'upper') {
