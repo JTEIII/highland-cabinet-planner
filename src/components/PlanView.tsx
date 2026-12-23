@@ -1,5 +1,7 @@
 import { useState, type PointerEvent } from 'react'
 import { BathFixturePlan } from './BathFixtureGraphics'
+import { FillerCallout, FillerHatchPattern } from './FillerGraphics'
+import { useFillerHatchId } from './useFillerHatchId'
 import { useSvgZoom } from './useSvgZoom'
 import { ZoomBar } from './ZoomBar'
 import { formatViewBox } from '../lib/zoom'
@@ -26,7 +28,16 @@ import {
 import { formatInches } from '../lib/inches'
 import { isSinkSku } from '../lib/geometry'
 import { fitBoxLabel } from '../lib/labels'
-import { islandItemFill, planItemLabelText } from '../lib/planLabels'
+import { islandItemFill, isPlanFiller, planItemLabelText } from '../lib/planLabels'
+import {
+  FILLER_STROKE,
+  clampPlanFillerBadgeAlongWall,
+  fillerCalloutLabel,
+  fillerStrokeWidth,
+  fillerVisualDepthIn,
+  planFillerBadgeHalfExtent,
+  separatePlanFillerBadgeAlongs,
+} from '../lib/fillerStyle'
 import type { Layout, PlacedItem, Selection, Wall } from '../lib/types'
 
 interface Props {
@@ -87,6 +98,7 @@ export function PlanView({
 }: Props) {
   const bounds = planBounds(layout)
   const walks = computeWalkways(layout)
+  const fillerHatchId = useFillerHatchId()
   const [svg, setSvg] = useState<SVGSVGElement | null>(null)
   const zoom = useSvgZoom(bounds, svg, zoomable, onCancelDrag)
   const showIsland = planLayerShowsIsland(layer)
@@ -132,20 +144,18 @@ export function PlanView({
   const renderFilledItem = (wall: Wall, item: PlacedItem) => {
     const sku = getSku(item.sku)
     const upperOnly = itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')
-    const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, upperOnly)
+    const filler = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
+    const visualDepth = filler ? fillerVisualDepthIn(item, upperOnly) : item.depthIn
+    const drawItem = filler ? { ...item, depthIn: visualDepth } : item
+    const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, drawItem, upperOnly)
     if (!fp) return null
     const isSel = selected?.itemId === item.id
-    const filler = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
     const cx = fp.points.reduce((s, p) => s + p.x, 0) / fp.points.length
     const cy = fp.points.reduce((s, p) => s + p.y, 0) / fp.points.length
     const fixture = isBathFixtureSku(item.sku)
-    const labelDepth = fixture
-      ? Math.min(6, Math.max(3, (item.depthIn || 24) * 0.18))
-      : filler && item.widthIn <= 6
-        ? Math.max(item.depthIn || (upperOnly ? 12 : 24), upperOnly ? 12 : 18) + 8
-        : null
+    const labelDepth = fixture ? Math.min(6, Math.max(3, (item.depthIn || 24) * 0.18)) : null
     const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
-    const fitted = fitBoxLabel(filler ? item.label ?? `F ${item.widthIn}"` : item.sku, Math.max(item.widthIn, 6))
+    const fitted = fitBoxLabel(item.sku, Math.max(item.widthIn, 6))
     const verticalWall = Math.abs(wall.dirY) > 0.5
     return (
       <g
@@ -164,22 +174,24 @@ export function PlanView({
         ) : (
           <polygon
             points={poly(fp.points)}
-            fill={filler ? '#f3d2a2' : sku?.isAppliance ? '#d9e4ea' : upperOnly ? '#e4eef3' : '#efe4cc'}
-            stroke={isSel ? '#c45c26' : '#1b3a4b'}
-            strokeWidth={isSel ? 1.6 : 0.8}
+            fill={filler ? `url(#${fillerHatchId})` : sku?.isAppliance ? '#d9e4ea' : upperOnly ? '#e4eef3' : '#efe4cc'}
+            stroke={isSel ? '#c45c26' : filler ? FILLER_STROKE : '#1b3a4b'}
+            strokeWidth={isSel ? 1.6 : filler ? fillerStrokeWidth(item.widthIn) : 0.8}
           />
         )}
-        <text
-          x={labelPoint.x}
-          y={labelPoint.y}
-          textAnchor="middle"
-          dominantBaseline="middle"
-          className="svg-label"
-          fontSize={fitted.fontSize}
-          transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
-        >
-          {fitted.text}
-        </text>
+        {!filler && (
+          <text
+            x={labelPoint.x}
+            y={labelPoint.y}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            className="svg-label"
+            fontSize={fitted.fontSize}
+            transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
+          >
+            {fitted.text}
+          </text>
+        )}
         {isSinkSku(item) && (
           <ellipse cx={cx} cy={cy + 2} rx={Math.min(8, item.widthIn / 4)} ry={5} fill="none" stroke="#1d6f9f" strokeWidth={0.7} />
         )}
@@ -217,6 +229,9 @@ export function PlanView({
       data-scale={zoom.zoom.scale}
       {...zoom.svgHandlers}
     >
+      <defs>
+        <FillerHatchPattern id={fillerHatchId} />
+      </defs>
       <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill="#f7f4ee" />
       {layout.walls.map((wall) => {
         const a = wallEndPoint(wall, 'start')
@@ -264,7 +279,8 @@ export function PlanView({
             })}
             {!outlineOnly && layer === 'all' && wall.items.filter((item) => itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')).map((item) => {
               const sku = getSku(item.sku)
-              const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, { ...item, depthIn: item.depthIn || 12 }, true)
+              const upperFiller = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(sku?.isFiller)
+              const fp = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, { ...item, depthIn: upperFiller ? 12 : item.depthIn || 12 }, true)
               if (!fp) return null
               const isSel = selected?.itemId === item.id
               return (
@@ -340,7 +356,8 @@ export function PlanView({
             strokeWidth={1}
           />
           {!outlineOnly && island.items.map((item) => {
-            const depth = Math.min(item.depthIn || 24, island.depthIn)
+            const islandFiller = Boolean(item.stockSku) || item.sku.startsWith('CUT-') || Boolean(getSku(item.sku)?.isFiller)
+            const depth = islandFiller ? fillerVisualDepthIn(item, false, island.depthIn) : Math.min(item.depthIn || 24, island.depthIn)
             const rect = islandItemPlanRect(island, item.offsetIn, item.widthIn, depth)
             const fitted = fitBoxLabel(planItemLabelText(item), Math.max(item.widthIn, 6))
             const isSel = selected?.itemId === item.id
@@ -365,21 +382,23 @@ export function PlanView({
                   y={rect.y}
                   width={rect.w}
                   height={rect.h}
-                  fill={islandItemFill(item)}
-                  stroke={isSel ? '#c45c26' : '#1b3a4b'}
-                  strokeWidth={isSel ? 1.4 : 0.7}
+                  fill={islandFiller ? `url(#${fillerHatchId})` : islandItemFill(item)}
+                  stroke={isSel ? '#c45c26' : islandFiller ? FILLER_STROKE : '#1b3a4b'}
+                  strokeWidth={isSel ? 1.4 : islandFiller ? fillerStrokeWidth(item.widthIn) : 0.7}
                 />
-                <text
-                  x={cx}
-                  y={cy}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  className="svg-label"
-                  fontSize={fitted.fontSize}
-                  transform={vertical ? `rotate(-90 ${cx} ${cy})` : undefined}
-                >
-                  {fitted.text}
-                </text>
+                {!islandFiller && (
+                  <text
+                    x={cx}
+                    y={cy}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    className="svg-label"
+                    fontSize={fitted.fontSize}
+                    transform={vertical ? `rotate(-90 ${cx} ${cy})` : undefined}
+                  >
+                    {fitted.text}
+                  </text>
+                )}
                 {isSinkSku(item) && (
                   <ellipse
                     cx={cx}
@@ -430,6 +449,71 @@ export function PlanView({
           </text>
         </g>
       ))}
+      {!outlineOnly && (
+        <g className="filler-callouts-layer">
+          {layout.walls.flatMap((wall) => {
+            const visible = layer === 'all'
+              ? wall.items.filter((item) => itemVisibleOnPlanLayer(item, 'lower'))
+              : planLayerItems(wall.items, layer)
+            const fillers = visible.filter((item) => isPlanFiller(item))
+            const spans = fillers.map((item) => {
+              const label = fillerCalloutLabel(item)
+              const halfExtent = planFillerBadgeHalfExtent(label, wall.dirX, wall.dirY)
+              const minAlong = halfExtent + 2
+              const maxAlong = wall.lengthIn - halfExtent - 2
+              return {
+                alongIn: clampPlanFillerBadgeAlongWall(item.offsetIn + item.widthIn / 2, wall.lengthIn, halfExtent),
+                halfExtent,
+                minAlong,
+                maxAlong,
+              }
+            })
+            const alongs = separatePlanFillerBadgeAlongs(spans)
+            return fillers.map((item, index) => {
+              const upperOnly = itemOccupiesPlanRun(item, 'upper') && !itemOccupiesPlanRun(item, 'lower')
+              const visualDepth = fillerVisualDepthIn(item, upperOnly)
+              const center = wallPoint(wall, item.offsetIn + item.widthIn / 2, visualDepth / 2)
+              const badge = wallPoint(wall, alongs[index] ?? item.offsetIn + item.widthIn / 2, visualDepth + 9)
+              return (
+                <FillerCallout
+                  key={item.id}
+                  x={badge.x}
+                  y={badge.y}
+                  leaderX={center.x}
+                  leaderY={center.y}
+                  label={fillerCalloutLabel(item)}
+                />
+              )
+            })
+          })}
+          {showIsland && layout.island?.enabled && layout.island.items.filter((item) => isPlanFiller(item)).map((item) => {
+            const island = layout.island
+            if (!island) return null
+            const rotation = islandRotation(island)
+            const depth = fillerVisualDepthIn(item, false, island.depthIn)
+            const rect = islandItemPlanRect(island, item.offsetIn, item.widthIn, depth)
+            const cx = rect.x + rect.w / 2
+            const cy = rect.y + rect.h / 2
+            const badge = rotation === 90
+              ? { x: rect.x - 9, y: cy }
+              : rotation === 270
+                ? { x: rect.x + rect.w + 9, y: cy }
+                : rotation === 180
+                  ? { x: cx, y: rect.y - 9 }
+                  : { x: cx, y: rect.y + rect.h + 9 }
+            return (
+              <FillerCallout
+                key={item.id}
+                x={badge.x}
+                y={badge.y}
+                leaderX={cx}
+                leaderY={cy}
+                label={fillerCalloutLabel(item)}
+              />
+            )
+          })}
+        </g>
+      )}
     </svg>
     </>
   )

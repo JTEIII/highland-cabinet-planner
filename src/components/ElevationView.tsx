@@ -1,5 +1,7 @@
 import { useState, type PointerEvent } from 'react'
 import { BathFixtureElevation } from './BathFixtureGraphics'
+import { FillerCallout, FillerHatchPattern } from './FillerGraphics'
+import { useFillerHatchId } from './useFillerHatchId'
 import { useSvgZoom } from './useSvgZoom'
 import { ZoomBar } from './ZoomBar'
 import { formatViewBox } from '../lib/zoom'
@@ -13,6 +15,15 @@ import {
   elevationTickShowsLabel,
   elevationViewSize,
 } from '../lib/elevationLayout'
+import {
+  FILLER_CALLOUT_TEXT,
+  FILLER_STROKE,
+  fillerCalloutLabel,
+  fillerCalloutSize,
+  fillerStrokeWidth,
+  placeElevationFillerCallout,
+  type CalloutRect,
+} from '../lib/fillerStyle'
 import { formatInches } from '../lib/inches'
 import { fitBoxLabel } from '../lib/labels'
 import { upperBottomIn, upperTopIn } from '../lib/rooms'
@@ -60,8 +71,46 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
 
   const yFromFloor = (inchesFromFloor: number) => padY + (room.ceilingHeightIn - inchesFromFloor)
   const floorY = yFromFloor(0)
+  const fillerCallouts = (() => {
+    const obstacles: CalloutRect[] = wall.openings.map((op) => {
+      const rect = openingRect(op, room.ceilingHeightIn)
+      return { x: padX + rect.x, y: padY + rect.y, w: rect.w, h: rect.h }
+    })
+    const placed: CalloutRect[] = []
+    const spots = new Map<string, { x: number; y: number; leaderX: number; leaderY: number; label: string }>()
+    const narrow = boxes
+      .filter((box) => {
+        const filler = box.kind === 'filler' || Boolean(box.item.stockSku)
+        return filler && (box.w < 6 || fillerCalloutSize(fillerCalloutLabel(box.item)).w > box.w - 0.4)
+      })
+      .sort((a, b) => a.x - b.x || a.y - b.y)
+    for (const box of narrow) {
+      const label = fillerCalloutLabel(box.item)
+      const leaderX = padX + box.x + box.w / 2
+      const upper = box.item.run === 'upper'
+      const spot = placeElevationFillerCallout({
+        leaderX,
+        preferredY: upper ? yFromFloor(upperBottom) + 5 : yFromFloor(room.counterHeightIn + room.backsplashGapIn * 0.62),
+        label,
+        viewWidth: width,
+        minY: yFromFloor(upperBottom),
+        maxY: yFromFloor(room.counterHeightIn),
+        obstacles: [...obstacles, ...placed],
+      })
+      const size = fillerCalloutSize(label)
+      placed.push({ x: spot.x - size.w / 2, y: spot.y - size.h / 2, w: size.w, h: size.h })
+      spots.set(box.item.id, {
+        ...spot,
+        leaderX,
+        leaderY: upper ? padY + box.y + box.h : padY + box.y,
+        label,
+      })
+    }
+    return spots
+  })()
   const dimY = floorY + 8
   const bounds = { x: 0, y: 0, w: width, h: height }
+  const fillerHatchId = useFillerHatchId()
   const [svg, setSvg] = useState<SVGSVGElement | null>(null)
   const zoom = useSvgZoom(bounds, svg, zoomable, onCancelDrag)
   const setSvgRef = (node: SVGSVGElement | null) => {
@@ -110,6 +159,9 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
       data-scale={zoom.zoom.scale}
       {...zoom.svgHandlers}
     >
+      <defs>
+        <FillerHatchPattern id={fillerHatchId} />
+      </defs>
       <rect x={0} y={0} width={width} height={height} fill="#f7f4ee" />
       <rect x={padX} y={padY} width={wall.lengthIn} height={room.ceilingHeightIn} fill="#fffdf8" stroke="#1b3a4b" strokeWidth={0.6} />
       <line x1={padX} y1={floorY} x2={padX + wall.lengthIn} y2={floorY} stroke="#1b3a4b" strokeWidth={1.2} />
@@ -212,6 +264,8 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
         const isSel = selected?.itemId === box.item.id
         const fixture = isBathFixtureSku(box.item.sku)
         const filler = box.kind === 'filler' || Boolean(box.item.stockSku)
+        const fillerLabel = filler ? fillerCalloutLabel(box.item) : ''
+        const narrowFiller = filler && (box.w < 6 || fillerCalloutSize(fillerLabel).w > box.w - 0.4)
         const fill =
           box.kind === 'tall'
             ? '#e4d3b0'
@@ -220,7 +274,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
               : box.kind === 'appliance'
                 ? '#d5e2ea'
                 : filler
-                  ? '#f3d2a2'
+                  ? `url(#${fillerHatchId})`
                   : '#efe4cc'
         return (
           <g
@@ -251,8 +305,8 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                   width={box.w}
                   height={box.h}
                   fill={fill}
-                  stroke={isSel ? '#c45c26' : '#1b3a4b'}
-                  strokeWidth={isSel ? 1.2 : 0.6}
+                  stroke={isSel ? '#c45c26' : filler ? FILLER_STROKE : '#1b3a4b'}
+                  strokeWidth={isSel ? 1.2 : filler ? fillerStrokeWidth(box.w) : 0.6}
                 />
                 {box.kind === 'base' && (
                   <line
@@ -266,16 +320,20 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                 )}
               </>
             )}
-            <text
-              x={padX + box.x + box.w / 2}
-              y={fixture ? padY + box.y - 1.6 : padY + box.y + Math.min(box.h / 2, 10)}
-              textAnchor="middle"
-              className="svg-label"
-              clipPath={fixture ? undefined : `url(#clip-${box.item.id})`}
-              fontSize={fitBoxLabel(filler ? box.item.label ?? `F ${box.item.widthIn}"` : box.item.sku, box.w).fontSize}
-            >
-              {fitBoxLabel(filler ? box.item.label ?? `F ${box.item.widthIn}"` : box.item.sku, box.w).text}
-            </text>
+            {!narrowFiller && (
+              <text
+                x={padX + box.x + box.w / 2}
+                y={fixture ? padY + box.y - 1.6 : padY + box.y + Math.min(box.h / 2, 10)}
+                textAnchor="middle"
+                className="svg-label"
+                clipPath={fixture || filler ? undefined : `url(#clip-${box.item.id})`}
+                fontSize={filler ? 4 : fitBoxLabel(box.item.sku, box.w).fontSize}
+                fontWeight={filler ? 700 : undefined}
+                fill={filler ? FILLER_CALLOUT_TEXT : undefined}
+              >
+                {filler ? fillerLabel : fitBoxLabel(box.item.sku, box.w).text}
+              </text>
+            )}
             {!fixture && box.w >= 12 && (
               <text
                 x={padX + box.x + box.w / 2}
@@ -289,6 +347,17 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
           </g>
         )
       })}
+
+      {[...fillerCallouts.values()].map((spot) => (
+        <FillerCallout
+          key={`filler-callout-${spot.leaderX}-${spot.leaderY}`}
+          x={spot.x}
+          y={spot.y}
+          leaderX={spot.leaderX}
+          leaderY={spot.leaderY}
+          label={spot.label}
+        />
+      ))}
 
       {ghost && (
         <rect

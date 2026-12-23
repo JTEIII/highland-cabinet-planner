@@ -14,7 +14,7 @@ export function planItemLabelText(item: PlacedItem): string {
 
 export function islandItemFill(item: PlacedItem): string {
   const sku = getSku(item.sku)
-  if (isPlanFiller(item)) return '#f3d2a2'
+  if (isPlanFiller(item)) return '#f4b860'
   if (sku?.isAppliance) return '#d9e4ea'
   return '#e7d7b4'
 }

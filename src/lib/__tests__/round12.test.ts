@@ -55,7 +55,7 @@ describe('island plan labels', () => {
     expect(planItemLabelText(cut)).toBe('F 1.5"')
     expect(planItemLabelText(stock)).toBe('F 3"')
     expect(fitBoxLabel(planItemLabelText(cut), Math.max(cut.widthIn, 6)).text).toBe('1.5"')
-    expect(islandItemFill(cut)).toBe('#f3d2a2')
+    expect(islandItemFill(cut)).toBe('#f4b860')
   })
 
   it('uses the island SKU label helper in PlanView and keeps elevation cabinets on item.sku', () => {
@@ -66,7 +66,8 @@ describe('island plan labels', () => {
     expect(plan).toContain('islandItemFill(item)')
     expect(plan).toContain('isSinkSku(item)')
     expect(plan).not.toContain('fitBoxLabel(item.label ?? item.sku')
-    expect(elevation).toContain('filler ? box.item.label ?? `F ${box.item.widthIn}"` : box.item.sku')
+    expect(elevation).toContain('fitBoxLabel(box.item.sku, box.w)')
+    expect(elevation).toContain('fillerCalloutLabel(box.item)')
     expect(app).toContain('room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`)')
     expect(HIGHLAND_CATALOG).toHaveLength(205)
     expect(CATALOG_SKU_COUNT).toBe(205)

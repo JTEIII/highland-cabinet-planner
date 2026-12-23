@@ -409,7 +409,15 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
     display: block;
   }
   .no-print, .wizard-nav, .stepper, .step-panel, .topbar, .views, .mathbar, .panel { display: none !important; }
-  .print-sheet { display: block; }
+  .print-sheet {
+    display: block;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .print-sheet svg {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
   .print-sheet h1, .print-sheet h2, .print-sheet h3 { break-after: avoid; page-break-after: avoid; margin: 0 0 2px; }
   .print-sheet h1 { font-size: 14pt; }
   .print-sheet h2 { font-size: 12pt; }
