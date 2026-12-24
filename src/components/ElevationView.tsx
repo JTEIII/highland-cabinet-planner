@@ -6,14 +6,17 @@ import { useSvgZoom } from './useSvgZoom'
 import { ZoomBar } from './ZoomBar'
 import { formatViewBox } from '../lib/zoom'
 import { getSku, isBathFixtureSku } from '../lib/catalog'
-import { elevationBoxes, hoodClearance, openingRect } from '../lib/geometry'
+import { elevationBoxes, hoodClearance, hoodSideGaps, isRangeHoodSku, openingRect } from '../lib/geometry'
 import {
   dimensionTicks,
   ELEVATION_PAD_X,
   ELEVATION_PAD_Y,
+  elevationMirrored,
   elevationTickAnchor,
   elevationTickShowsLabel,
+  elevationTickVisualX,
   elevationViewSize,
+  elevationVisualX,
 } from '../lib/elevationLayout'
 import {
   FILLER_CALLOUT_TEXT,
@@ -42,6 +45,7 @@ interface Props {
   title?: string
   zoomable?: boolean
   onCancelDrag?: () => void
+  crewBw?: boolean
 }
 
 function counterSpans(wall: Wall): { start: number; end: number }[] {
@@ -51,12 +55,14 @@ function counterSpans(wall: Wall): { start: number; end: number }[] {
     .sort((a, b) => a.start - b.start)
 }
 
-export function ElevationView({ layout, wall, selected, onSelectItem, ghost = null, badge = null, onItemPointerDown, onOpeningPointerDown, onSvgChange, title, zoomable = false, onCancelDrag }: Props) {
+export function ElevationView({ layout, wall, selected, onSelectItem, ghost = null, badge = null, onItemPointerDown, onOpeningPointerDown, onSvgChange, title, zoomable = false, onCancelDrag, crewBw = false }: Props) {
   const room = layout.room
   const padX = ELEVATION_PAD_X
   const padY = ELEVATION_PAD_Y
   const { width, height } = elevationViewSize(wall.lengthIn, room.ceilingHeightIn)
-  const boxes = elevationBoxes(wall, room)
+  const mirrored = elevationMirrored(wall)
+  const visualX = (offsetIn: number, widthIn: number) => elevationVisualX(wall, offsetIn, widthIn)
+  const boxes = elevationBoxes(wall, room).map((box) => ({ ...box, x: visualX(box.item.offsetIn, box.item.widthIn) }))
   const hood = hoodClearance(wall, room)
   const upperBottom = upperBottomIn(room)
   const upperTop = upperTopIn(room)
@@ -74,7 +80,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
   const fillerCallouts = (() => {
     const obstacles: CalloutRect[] = wall.openings.map((op) => {
       const rect = openingRect(op, room.ceilingHeightIn)
-      return { x: padX + rect.x, y: padY + rect.y, w: rect.w, h: rect.h }
+      return { x: padX + visualX(op.offsetIn, op.widthIn), y: padY + rect.y, w: rect.w, h: rect.h }
     })
     const placed: CalloutRect[] = []
     const spots = new Map<string, { x: number; y: number; leaderX: number; leaderY: number; label: string }>()
@@ -160,10 +166,10 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
       {...zoom.svgHandlers}
     >
       <defs>
-        <FillerHatchPattern id={fillerHatchId} />
+        <FillerHatchPattern id={fillerHatchId} crewBw={crewBw} />
       </defs>
-      <rect x={0} y={0} width={width} height={height} fill="#f7f4ee" />
-      <rect x={padX} y={padY} width={wall.lengthIn} height={room.ceilingHeightIn} fill="#fffdf8" stroke="#1b3a4b" strokeWidth={0.6} />
+      <rect x={0} y={0} width={width} height={height} fill={crewBw ? '#ffffff' : '#f7f4ee'} />
+      <rect x={padX} y={padY} width={wall.lengthIn} height={room.ceilingHeightIn} fill="#ffffff" stroke={crewBw ? '#000000' : '#1b3a4b'} strokeWidth={0.6} />
       <line x1={padX} y1={floorY} x2={padX + wall.lengthIn} y2={floorY} stroke="#1b3a4b" strokeWidth={1.2} />
       {showFullKitchenBands && (
         <>
@@ -214,7 +220,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
       {showLocalCounter && spans.map((span) => (
         <g key={`counter-${span.start}-${span.end}`}>
           <rect
-            x={padX + span.start}
+            x={padX + visualX(span.start, span.end - span.start)}
             y={yFromFloor(room.counterHeightIn)}
             width={Math.max(0.4, span.end - span.start)}
             height={room.topThicknessIn}
@@ -223,7 +229,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
           />
           {hasKitchenUppers && (
             <rect
-              x={padX + span.start}
+              x={padX + visualX(span.start, span.end - span.start)}
               y={yFromFloor(upperBottom)}
               width={Math.max(0.4, span.end - span.start)}
               height={room.backsplashGapIn}
@@ -236,6 +242,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
 
       {wall.openings.map((op) => {
         const r = openingRect(op, room.ceilingHeightIn)
+        const openX = visualX(op.offsetIn, op.widthIn)
         const isSel = selected?.itemId === op.id
         return (
           <g
@@ -245,7 +252,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
             onPointerDown={(e) => startOpening(wall.id, op.id, e)}
           >
             <rect
-              x={padX + r.x}
+              x={padX + openX}
               y={padY + r.y}
               width={r.w}
               height={r.h}
@@ -253,7 +260,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
               stroke={isSel ? '#c45c26' : op.kind === 'window' ? '#1d6f9f' : '#8a4b12'}
               strokeWidth={isSel ? 1.2 : 0.7}
             />
-            <text x={padX + r.x + r.w / 2} y={padY + r.y + r.h / 2} textAnchor="middle" className="svg-tiny">
+            <text x={padX + openX + r.w / 2} y={padY + r.y + r.h / 2} textAnchor="middle" className="svg-tiny">
               {op.kind === 'window' ? 'WIN' : 'DOOR'} {formatInches(op.widthIn)}
             </text>
           </g>
@@ -304,11 +311,11 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                   y={padY + box.y}
                   width={box.w}
                   height={box.h}
-                  fill={fill}
-                  stroke={isSel ? '#c45c26' : filler ? FILLER_STROKE : '#1b3a4b'}
+                  fill={isRangeHoodSku(box.item.sku) ? 'none' : fill}
+                  stroke={isSel ? '#c45c26' : filler ? FILLER_STROKE : isRangeHoodSku(box.item.sku) ? 'none' : '#1b3a4b'}
                   strokeWidth={isSel ? 1.2 : filler ? fillerStrokeWidth(box.w) : 0.6}
                 />
-                {box.kind === 'base' && (
+                {box.kind === 'base' && !box.item.sku.startsWith('KD') && (
                   <line
                     x1={padX + box.x}
                     y1={padY + box.y + box.h - room.toeKickIn}
@@ -318,12 +325,43 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                     strokeWidth={0.4}
                   />
                 )}
+                {box.item.sku.startsWith('KD') && (
+                  <rect
+                    x={padX + box.x}
+                    y={yFromFloor(room.baseHeightIn - (box.item.heightIn || 7.5))}
+                    width={box.w}
+                    height={room.baseHeightIn - (box.item.heightIn || 7.5)}
+                    fill="none"
+                    stroke="#1b3a4b"
+                    strokeDasharray="2 1.4"
+                    strokeWidth={0.55}
+                  />
+                )}
+                {isRangeHoodSku(box.item.sku) && (
+                  <>
+                    <polygon
+                      points={`${padX + box.x + box.w * 0.12},${padY + box.y} ${padX + box.x + box.w * 0.88},${padY + box.y} ${padX + box.x + box.w},${padY + box.y + box.h} ${padX + box.x},${padY + box.y + box.h}`}
+                      fill={crewBw ? '#ffffff' : '#d5e2ea'}
+                      stroke={crewBw ? '#000000' : '#1b3a4b'}
+                      strokeWidth={0.7}
+                    />
+                    <rect
+                      x={padX + box.x + Math.max(2, box.w * 0.28)}
+                      y={yFromFloor(upperTop)}
+                      width={Math.max(6, box.w * 0.44)}
+                      height={Math.max(2, yFromFloor(room.ceilingHeightIn - box.y) - yFromFloor(upperTop))}
+                      fill={crewBw ? '#ffffff' : '#d5e2ea'}
+                      stroke={crewBw ? '#000000' : '#1b3a4b'}
+                      strokeWidth={0.55}
+                    />
+                  </>
+                )}
               </>
             )}
             {!narrowFiller && (
               <text
                 x={padX + box.x + box.w / 2}
-                y={fixture ? padY + box.y - 1.6 : padY + box.y + Math.min(box.h / 2, 10)}
+                y={fixture ? padY + box.y - 1.6 : padY + box.y + (box.h < 12 ? box.h / 2 + 1.1 : Math.min(box.h / 2, 10))}
                 textAnchor="middle"
                 className="svg-label"
                 clipPath={fixture || filler ? undefined : `url(#clip-${box.item.id})`}
@@ -334,7 +372,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                 {filler ? fillerLabel : fitBoxLabel(box.item.sku, box.w).text}
               </text>
             )}
-            {!fixture && box.w >= 12 && (
+            {!fixture && box.w >= 12 && box.h >= 12 && (
               <text
                 x={padX + box.x + box.w / 2}
                 y={padY + box.y + Math.min(box.h / 2, 10) + 5}
@@ -361,7 +399,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
 
       {ghost && (
         <rect
-          x={padX + ghost.offsetIn}
+          x={padX + visualX(ghost.offsetIn, ghost.widthIn)}
           y={padY + 8}
           width={ghost.widthIn}
           height={room.ceilingHeightIn - 16}
@@ -376,7 +414,7 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
 
       {hood && (
         <text
-          x={padX + hood.range.offsetIn + hood.range.widthIn / 2}
+          x={padX + visualX(hood.range.offsetIn, hood.range.widthIn) + hood.range.widthIn / 2}
           y={yFromFloor(room.counterHeightIn + hood.clearanceIn / 2)}
           textAnchor="middle"
           className={`svg-label ${hood.clearanceIn < hood.requiredIn ? 'warn' : ''}`}
@@ -387,16 +425,37 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
       )}
 
       <line x1={padX} y1={dimY} x2={padX + wall.lengthIn} y2={dimY} stroke="#1b3a4b" strokeWidth={0.6} />
-      {dimensionTicks(wall.lengthIn).map((tick) => (
+      {wall.items.filter((item) => isRangeHoodSku(item.sku)).flatMap((hoodItem) =>
+        hoodSideGaps(wall, hoodItem).map((gap) => {
+          const x1 = padX + visualX(gap.startIn, 0)
+          const x2 = padX + visualX(gap.endIn, 0)
+          const left = Math.min(x1, x2)
+          const right = Math.max(x1, x2)
+          const y = yFromFloor(upperBottom) + 4
+          return (
+            <g key={`hood-gap-${hoodItem.id}-${gap.startIn}`} className="hood-gap-callout">
+              <line x1={left} y1={y} x2={right} y2={y} stroke="#1b3a4b" strokeWidth={0.55} />
+              <text x={(left + right) / 2} y={y - 1.6} textAnchor="middle" className="svg-label" fontSize={4.4} fontWeight={700}>
+                {formatInches(gap.gapIn)}
+              </text>
+            </g>
+          )
+        }),
+      )}
+
+      {dimensionTicks(wall.lengthIn).map((tick) => {
+        const x = elevationTickVisualX(tick, wall.lengthIn, mirrored)
+        return (
         <g key={`tick-${tick}`}>
-          <line x1={padX + tick} y1={dimY - 2.2} x2={padX + tick} y2={dimY + 2.2} stroke="#1b3a4b" strokeWidth={0.6} />
+          <line x1={x} y1={dimY - 2.2} x2={x} y2={dimY + 2.2} stroke="#1b3a4b" strokeWidth={0.6} />
           {elevationTickShowsLabel(tick, wall.lengthIn) && (
-            <text x={padX + tick} y={dimY + 7} textAnchor={elevationTickAnchor(tick, wall.lengthIn)} className="svg-tiny">
+            <text x={x} y={dimY + 7} textAnchor={elevationTickAnchor(tick, wall.lengthIn, mirrored)} className="svg-tiny">
               {formatInches(tick)}
             </text>
           )}
         </g>
-      ))}
+        )
+      })}
       <text x={padX + wall.lengthIn / 2} y={height - 2} textAnchor="middle" className="svg-label" fontSize={4.2}>
         {wall.name} · {formatInches(wall.lengthIn)}
       </text>

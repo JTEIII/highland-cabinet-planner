@@ -10,6 +10,7 @@ import { collectWarnings } from './lib/collisions'
 import { applyDefaultWallFillers, FRIDGE_BAY_SPACE_MESSAGE, fridgeBayCanPlace, placeFridgeBay } from './lib/defaultFillers'
 import { fillerCapNotice, STANDARD_FILLER_SKUS } from './lib/fillers'
 import {
+  hoodOffsetOverRange,
   islandAsWall,
   islandOrientationLabel,
   largestGap,
@@ -20,6 +21,7 @@ import {
   type PlanGhost,
 } from './lib/geometry'
 import { elevationOffsetFromSvgX } from './lib/elevationLayout'
+import { planPrintOrientation, printElevationWalls } from './lib/printLayout'
 import { formatInches, parseInches } from './lib/inches'
 import { formatRunReadout } from './lib/readout'
 import {
@@ -125,6 +127,8 @@ const STEP2_TOOLS = [
   { id: 'DW24', label: 'Dishwasher' },
   { id: 'FRIDGE36', label: 'Refrigerator' },
   { id: 'OTR30', label: 'OTR Microwave' },
+  { id: 'HOOD30', label: 'Hood 30"' },
+  { id: 'HOOD36', label: 'Hood 36"' },
 ] as const
 
 const BATH_STEP2_TOOLS = [
@@ -262,6 +266,9 @@ export default function App() {
   const [shareFallback, setShareFallback] = useState<string | null>(null)
   const [badge, setBadge] = useState<string | null>(null)
   const [fridgeNotice, setFridgeNotice] = useState<string | null>(null)
+  const [crewBw, setCrewBw] = useState(false)
+  const [skipEmptyElevations, setSkipEmptyElevations] = useState(true)
+  const [includePartsList, setIncludePartsList] = useState(true)
   const [ghost, setGhost] = useState<PlanGhost | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const planLowerSvgRef = useRef<SVGSVGElement>(null)
@@ -561,7 +568,7 @@ export default function App() {
     if (hitSvg(elevRef.current, clientX, clientY) && elevRef.current) {
       const pt = svgPoint(elevRef.current, clientX, clientY)
       if (!pt) return null
-      return snapAlongRun(elevationOffsetFromSvgX(pt.x, widthIn), widthIn, host.lengthIn, anchors)
+      return snapAlongRun(elevationOffsetFromSvgX(pt.x, widthIn, host), widthIn, host.lengthIn, anchors)
     }
     for (const svg of [planLowerSvgRef.current, planUpperSvgRef.current]) {
       if (hitSvg(svg, clientX, clientY) && svg) {
@@ -771,6 +778,12 @@ export default function App() {
       }
       setFridgeNotice(null)
       patch(placeFridgeBay(layout, wall.id))
+      return
+    }
+    if (id === 'HOOD30' || id === 'HOOD36') {
+      const hoodWidth = id === 'HOOD36' ? 36 : 30
+      const centered = hoodOffsetOverRange(wall, hoodWidth)
+      patch(placeSku(layout, wall.id, id, 'upper', centered ?? undefined))
       return
     }
     patch(placeSku(layout, wall.id, id))
@@ -1316,6 +1329,11 @@ export default function App() {
           <div className="panel crew-actions">
             <h2>Printable 2D Crew Sheet</h2>
             <p className="lead">Print the plan, wall elevations, dimensions, and appliance callouts for the crew.</p>
+            <div className="print-options" data-testid="print-options">
+              <label><input type="checkbox" checked={crewBw} onChange={(event) => setCrewBw(event.target.checked)} /> Crew B&amp;W Printout</label>
+              <label><input type="checkbox" checked={skipEmptyElevations} onChange={(event) => setSkipEmptyElevations(event.target.checked)} /> Skip empty wall elevations</label>
+              <label><input type="checkbox" checked={includePartsList} onChange={(event) => setIncludePartsList(event.target.checked)} /> Include Parts List &amp; Filler Cut List</label>
+            </div>
             <button type="button" onClick={() => window.print()}>Print 2D Crew Sheet</button>
           </div>
           <div className="views views-stack">
@@ -1366,10 +1384,12 @@ export default function App() {
         <button type="button" className="primary" disabled={step === 4} onClick={() => setStep((s) => (s < 4 ? ((s + 1) as Step) : s))}>Next</button>
       </footer>
 
-      <section className="print-sheet">
-        {project.rooms.map((room, roomIndex) => (
+      <section className={`print-sheet${crewBw ? ' crew-bw' : ''}`}>
+        {project.rooms.map((room, roomIndex) => {
+          const planPage = planPrintOrientation(room) === 'portrait' ? 'print-diagram portrait-plan' : 'print-diagram'
+          return (
           <div key={room.id} className="print-room">
-            <div className="print-diagram">
+            <div className={planPage}>
               {roomIndex === 0 && (
                 <>
                   <h1>{project.name}</h1>
@@ -1379,29 +1399,31 @@ export default function App() {
               <h2>{room.name}</h2>
               <p className="print-meta">{finishCode(room.finish)} · {room.finish}{upperFinishOf(room) !== room.finish ? ` · Uppers ${finishCode(upperFinishOf(room))} · ${upperFinishOf(room)}` : ''} · Ceiling {formatInches(room.room.ceilingHeightIn)} · Uppers {formatInches(room.room.upperHeightIn)}</p>
               <h3>Top-Down · Base</h3>
-              <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" />
+              <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="lower" crewBw={crewBw} />
             </div>
             {roomHasUpperItems(room) && (
-              <div className="print-diagram">
+              <div className={planPage}>
                 <h2>{room.name} · Top-Down · Uppers</h2>
-                <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" />
+                <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" crewBw={crewBw} />
               </div>
             )}
-            {room.walls.map((w, wallIndex) => (
+            {printElevationWalls(room.walls, skipEmptyElevations).map((w, wallIndex, printedWalls) => (
               <div key={w.id} className="print-diagram">
                 <h2>{room.name} · {w.name} Elevation</h2>
-                <ElevationView layout={room} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} />
+                <ElevationView layout={room} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} crewBw={crewBw} />
                 <p className="print-caption">
                   {w.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}
                   {w.openings.length > 0 ? ` · ${w.openings.map((op) => `${op.kind} ${formatInches(op.widthIn)} @ ${formatInches(op.offsetIn)}`).join(' · ')}` : ''}
                 </p>
-                {wallIndex === room.walls.length - 1 && room.island?.enabled && (
+                {wallIndex === printedWalls.length - 1 && room.island?.enabled && (
                   <p className="print-caption">Island {formatInches(room.island.widthIn)} × {formatInches(room.island.depthIn)} · {islandOrientationLabel(room.island)}: {room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
                 )}
               </div>
             ))}
           </div>
-        ))}
+          )
+        })}
+        {includePartsList && (
         <div className="print-parts">
           <h2>Whole-house parts & filler cut list</h2>
           <table>
@@ -1413,6 +1435,7 @@ export default function App() {
             </tbody>
           </table>
         </div>
+        )}
       </section>
     </div>
   )

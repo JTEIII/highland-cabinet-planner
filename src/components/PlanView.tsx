@@ -14,6 +14,7 @@ import {
   islandPlanBox,
   islandRotation,
   itemFootprint,
+  hoodPlanLabel,
   itemOccupiesPlanRun,
   itemVisibleOnPlanLayer,
   planLayerItems,
@@ -56,6 +57,7 @@ interface Props {
   zoomable?: boolean
   onCancelDrag?: () => void
   layer?: PlanLayer
+  crewBw?: boolean
 }
 
 function poly(points: { x: number; y: number }[]): string {
@@ -95,6 +97,7 @@ export function PlanView({
   zoomable = false,
   onCancelDrag,
   layer = 'all',
+  crewBw = false,
 }: Props) {
   const bounds = planBounds(layout)
   const walks = computeWalkways(layout)
@@ -155,7 +158,8 @@ export function PlanView({
     const fixture = isBathFixtureSku(item.sku)
     const labelDepth = fixture ? Math.min(6, Math.max(3, (item.depthIn || 24) * 0.18)) : null
     const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
-    const fitted = fitBoxLabel(item.sku, Math.max(item.widthIn, 6))
+    const hoodLabel = hoodPlanLabel(item.sku)
+    const fitted = fitBoxLabel(hoodLabel ?? item.sku, Math.max(item.widthIn, 6))
     const verticalWall = Math.abs(wall.dirY) > 0.5
     return (
       <g
@@ -174,9 +178,10 @@ export function PlanView({
         ) : (
           <polygon
             points={poly(fp.points)}
-            fill={filler ? `url(#${fillerHatchId})` : sku?.isAppliance ? '#d9e4ea' : upperOnly ? '#e4eef3' : '#efe4cc'}
+            fill={hoodLabel ? 'none' : filler ? `url(#${fillerHatchId})` : sku?.isAppliance ? '#d9e4ea' : upperOnly ? '#e4eef3' : '#efe4cc'}
             stroke={isSel ? '#c45c26' : filler ? FILLER_STROKE : '#1b3a4b'}
-            strokeWidth={isSel ? 1.6 : filler ? fillerStrokeWidth(item.widthIn) : 0.8}
+            strokeWidth={isSel ? 1.6 : filler ? fillerStrokeWidth(item.widthIn) : hoodLabel ? 1.1 : 0.8}
+            strokeDasharray={hoodLabel ? '2.4 1.5' : undefined}
           />
         )}
         {!filler && (
@@ -189,7 +194,7 @@ export function PlanView({
             fontSize={fitted.fontSize}
             transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
           >
-            {fitted.text}
+            {hoodLabel ?? fitted.text}
           </text>
         )}
         {isSinkSku(item) && (
@@ -230,9 +235,9 @@ export function PlanView({
       {...zoom.svgHandlers}
     >
       <defs>
-        <FillerHatchPattern id={fillerHatchId} />
+        <FillerHatchPattern id={fillerHatchId} crewBw={crewBw} />
       </defs>
-      <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill="#f7f4ee" />
+      <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill={crewBw ? '#ffffff' : '#f7f4ee'} />
       {layout.walls.map((wall) => {
         const a = wallEndPoint(wall, 'start')
         const b = wallEndPoint(wall, 'end')

@@ -635,8 +635,21 @@ export function elevationBoxes(wall: Wall, room: RoomSettings): ElevationBox[] {
       })
       continue
     }
+    if (item.sku.startsWith('KD')) {
+      const top = room.baseHeightIn
+      const h = item.heightIn || 7.5
+      boxes.push({
+        item,
+        x: item.offsetIn,
+        y: room.ceilingHeightIn - top,
+        w: item.widthIn,
+        h,
+        kind: 'base',
+      })
+      continue
+    }
     if (item.run === 'upper') {
-      if (item.sku === 'OTR30' || item.sku === 'HOOD30') {
+      if (item.sku === 'OTR30' || item.sku === 'HOOD30' || item.sku === 'HOOD36') {
         const cooktop = room.counterHeightIn
         const clearance = item.sku === 'OTR30' ? 18 : 24
         const bottom = cooktop + clearance
@@ -743,13 +756,60 @@ export function isSinkSku(item: CatalogItem | PlacedItem): boolean {
   return /^(SB|VSB|VSD|FSM|CSB)/.test(code)
 }
 
+export function isRangeHoodSku(sku: string): boolean {
+  return sku === 'HOOD30' || sku === 'HOOD36'
+}
+
+/** Center a hood over the first range when that upper span is clear. */
+export function hoodOffsetOverRange(wall: Wall, hoodWidthIn: number): number | null {
+  const range = wall.items.find((item) => item.sku === 'RANGE30' || item.sku === 'RANGE36')
+  if (!range) return null
+  const centered = range.offsetIn + range.widthIn / 2 - hoodWidthIn / 2
+  const offsetIn = Math.min(Math.max(0, centered), Math.max(0, wall.lengthIn - hoodWidthIn))
+  const span = { offsetIn, widthIn: hoodWidthIn }
+  const blocked = wall.items.some((item) => item.run === 'upper' && overlaps(item, span))
+  return blocked ? null : offsetIn
+}
+
+export function hoodPlanLabel(sku: string): string | null {
+  if (sku === 'HOOD36') return '36" HOOD'
+  if (sku === 'HOOD30') return '30" HOOD'
+  return null
+}
+
+/** Side gaps of 1"–6" between a hood and the nearest upper cabinet on each side. */
+export function hoodSideGaps(
+  wall: Wall,
+  hood: PlacedItem,
+): { gapIn: number; startIn: number; endIn: number }[] {
+  const hoodStart = hood.offsetIn
+  const hoodEnd = hood.offsetIn + hood.widthIn
+  const neighbors = wall.items.filter((item) => item.run === 'upper' && item.id !== hood.id && !isRangeHoodSku(item.sku))
+  const gaps: { gapIn: number; startIn: number; endIn: number }[] = []
+  const left = neighbors
+    .filter((item) => item.offsetIn + item.widthIn <= hoodStart + 0.01)
+    .sort((a, b) => b.offsetIn + b.widthIn - (a.offsetIn + a.widthIn))[0]
+  const right = neighbors
+    .filter((item) => item.offsetIn >= hoodEnd - 0.01)
+    .sort((a, b) => a.offsetIn - b.offsetIn)[0]
+  if (left) {
+    const gapIn = snapInches(hoodStart - (left.offsetIn + left.widthIn))
+    if (gapIn >= 1 && gapIn <= 6) gaps.push({ gapIn, startIn: left.offsetIn + left.widthIn, endIn: hoodStart })
+  }
+  if (right) {
+    const gapIn = snapInches(right.offsetIn - hoodEnd)
+    if (gapIn >= 1 && gapIn <= 6) gaps.push({ gapIn, startIn: hoodEnd, endIn: right.offsetIn })
+  }
+  return gaps
+}
+
 export function hoodClearance(
   wall: Wall,
   room: RoomSettings,
 ): { range: PlacedItem; hood: PlacedItem; clearanceIn: number; requiredIn: number } | null {
   const range = wall.items.find((i) => i.sku === 'RANGE30')
   if (!range) return null
-  const hood = wall.items.find((i) => (i.sku === 'OTR30' || i.sku === 'HOOD30') && overlaps(i, range))
+  const hood = wall.items.find((i) => (i.sku === 'OTR30' || i.sku === 'HOOD30' || i.sku === 'HOOD36') && overlaps(i, range))
   if (!hood) return null
   const boxes = elevationBoxes(wall, room)
   const rangeBox = boxes.find((b) => b.item.id === range.id)

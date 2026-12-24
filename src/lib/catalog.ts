@@ -9,6 +9,7 @@ export const APPLIANCE_CODES = [
   'FRIDGE36',
   'OTR30',
   'HOOD30',
+  'HOOD36',
   'SINK30',
   'SINK36',
 ] as const
@@ -71,6 +72,17 @@ const APPLIANCE_RECORDS: CatalogRecord[] = [
     heightIn: 24,
     depthIn: 20,
     description: 'Range hood, 30 in',
+    catalogPage: 0,
+    pdfPage: 0,
+    notes: 'Needs 24 in clearance above cooktop',
+  },
+  {
+    code: 'HOOD36',
+    category: 'Appliance',
+    widthIn: 36,
+    heightIn: 24,
+    depthIn: 20,
+    description: 'Range hood, 36 in',
     catalogPage: 0,
     pdfPage: 0,
     notes: 'Needs 24 in clearance above cooktop',
@@ -188,7 +200,7 @@ function pickerTabFor(category: string, code: string): PickerTab {
 
 function placementFor(category: string, code: string): Placement {
   if (code === 'SINK30' || code === 'SINK36') return 'lower'
-  if (code === 'OTR30' || code === 'HOOD30') return 'upper'
+  if (code === 'OTR30' || code === 'HOOD30' || code === 'HOOD36') return 'upper'
   if (code === 'RANGE30' || code === 'DW24' || code === 'FRIDGE36') return 'lower'
   if (BATH_FIXTURE_SET.has(code)) return 'lower'
   if (category.startsWith('Tall') || category === 'Vanity - Linen') return 'both'

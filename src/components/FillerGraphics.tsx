@@ -9,11 +9,11 @@ import {
   fillerCalloutSize,
 } from '../lib/fillerStyle'
 
-export function FillerHatchPattern({ id }: { id: string }) {
+export function FillerHatchPattern({ id, crewBw = false }: { id: string; crewBw?: boolean }) {
   return (
     <pattern id={id} patternUnits="userSpaceOnUse" width={3.2} height={3.2} patternTransform="rotate(45)">
-      <rect width={3.2} height={3.2} fill={FILLER_FILL} />
-      <line x1={0} y1={0} x2={0} y2={3.2} stroke={FILLER_HATCH} strokeWidth={1.05} strokeOpacity={FILLER_HATCH_OPACITY} />
+      <rect width={3.2} height={3.2} fill={crewBw ? '#ffffff' : FILLER_FILL} />
+      <line x1={0} y1={0} x2={0} y2={3.2} stroke={crewBw ? '#000000' : FILLER_HATCH} strokeWidth={crewBw ? 1.15 : 1.05} strokeOpacity={crewBw ? 1 : FILLER_HATCH_OPACITY} />
     </pattern>
   )
 }

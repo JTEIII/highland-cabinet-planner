@@ -1,3 +1,4 @@
+import type { Wall } from './types'
 import type { ZoomBounds } from './zoom'
 
 /** Horizontal padding that keeps end dimension labels inside the elevation viewBox. */
@@ -12,9 +13,39 @@ export function elevationViewSize(lengthIn: number, ceilingHeightIn: number): { 
   }
 }
 
+/**
+ * True when standing inside the room and facing the wall, offsetIn runs right-to-left.
+ * West and south walls do this; north and east do not. Stored offsetIn is unchanged.
+ */
+export function elevationMirrored(
+  wall: Pick<Wall, 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+): boolean {
+  if (wall.role === 'free') return false
+  const viewX = -wall.inwardX
+  const viewY = -wall.inwardY
+  const leftX = viewY
+  const leftY = -viewX
+  return wall.dirX * leftX + wall.dirY * leftY > 0.5
+}
+
+/** Left edge of an item on the elevation, in wall inches from the drawing's left. */
+export function elevationVisualX(
+  wall: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+  offsetIn: number,
+  widthIn: number,
+): number {
+  return elevationMirrored(wall) ? wall.lengthIn - (offsetIn + widthIn) : offsetIn
+}
+
 /** Convert an elevation SVG x into a wall offset, centering the dragged width under the pointer. */
-export function elevationOffsetFromSvgX(svgX: number, widthIn: number): number {
-  return svgX - ELEVATION_PAD_X - widthIn / 2
+export function elevationOffsetFromSvgX(
+  svgX: number,
+  widthIn: number,
+  wall?: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+): number {
+  const fromLeft = svgX - ELEVATION_PAD_X - widthIn / 2
+  if (!wall || !elevationMirrored(wall)) return fromLeft
+  return wall.lengthIn - widthIn - fromLeft
 }
 
 /** Map a client x through the current elevation viewBox, including a zoomed viewBox. */
@@ -34,8 +65,18 @@ export function elevationOffsetFromClient(
   svgWidth: number,
   viewBox: Pick<ZoomBounds, 'x' | 'w'>,
   widthIn: number,
+  wall?: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
 ): number {
-  return elevationOffsetFromSvgX(elevationSvgXFromClient(clientX, svgLeft, svgWidth, viewBox), widthIn)
+  return elevationOffsetFromSvgX(elevationSvgXFromClient(clientX, svgLeft, svgWidth, viewBox), widthIn, wall)
+}
+
+/** Screen x of a stored offset tick. Mirrored walls put offset 0 on the right. */
+export function elevationTickVisualX(
+  tick: number,
+  lengthIn: number,
+  mirrored: boolean,
+): number {
+  return ELEVATION_PAD_X + (mirrored ? lengthIn - tick : tick)
 }
 
 export function dimensionTicks(lengthIn: number): number[] {
@@ -46,9 +87,11 @@ export function dimensionTicks(lengthIn: number): number[] {
   return ticks
 }
 
-export function elevationTickAnchor(tick: number, lengthIn: number): 'start' | 'middle' | 'end' {
-  if (tick <= 0) return 'start'
-  if (tick >= lengthIn - 0.01) return 'end'
+export function elevationTickAnchor(tick: number, lengthIn: number, mirrored = false): 'start' | 'middle' | 'end' {
+  const visualLeft = mirrored ? tick >= lengthIn - 0.01 : tick <= 0
+  const visualRight = mirrored ? tick <= 0 : tick >= lengthIn - 0.01
+  if (visualLeft) return 'start'
+  if (visualRight) return 'end'
   return 'middle'
 }
 
@@ -68,10 +111,11 @@ export function elevationTickLabelBox(
   tick: number,
   lengthIn: number,
   label: string,
+  mirrored = false,
 ): { left: number; right: number } {
-  const x = ELEVATION_PAD_X + tick
+  const x = elevationTickVisualX(tick, lengthIn, mirrored)
   const width = elevationTickLabelWidth(label)
-  const anchor = elevationTickAnchor(tick, lengthIn)
+  const anchor = elevationTickAnchor(tick, lengthIn, mirrored)
   if (anchor === 'start') return { left: x, right: x + width }
   if (anchor === 'end') return { left: x - width, right: x }
   return { left: x - width / 2, right: x + width / 2 }

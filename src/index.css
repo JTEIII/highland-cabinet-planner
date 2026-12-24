@@ -360,6 +360,8 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
 .trim-list li { display: grid; grid-template-columns: minmax(7rem, 1fr) auto minmax(8rem, 1fr) minmax(6rem, 1fr); gap: 8px; align-items: center; }
 .trim-stepper button { min-width: 40px; }
 .print-sheet { display: none; }
+.print-options { display: grid; gap: 6px; margin: 8px 0; }
+.print-options label { display: flex; gap: 8px; align-items: center; }
 
 @media (max-width: 980px) {
   .views, .step1-grid { grid-template-columns: minmax(0, 1fr); }
@@ -430,6 +432,18 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
     page-break-after: always;
     background: #fff;
   }
+  .print-diagram {
+    page: landscape-sheet;
+  }
+  .print-diagram.portrait-plan {
+    page: portrait-plan;
+  }
+  .print-diagram.portrait-plan h1,
+  .print-diagram.portrait-plan h2,
+  .print-diagram.portrait-plan h3,
+  .print-diagram.portrait-plan .print-meta {
+    text-align: left;
+  }
   .print-diagram svg {
     display: block;
     width: 100%;
@@ -438,10 +452,54 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
     max-height: 6.1in;
     background: #fff;
   }
+  .print-diagram.portrait-plan svg {
+    height: 8.8in;
+    max-height: 8.8in;
+  }
+  .print-sheet.crew-bw,
+  .print-sheet.crew-bw .print-diagram,
+  .print-sheet.crew-bw .print-parts,
+  .print-sheet.crew-bw svg {
+    --line: #000;
+    --muted: #000;
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .print-sheet.crew-bw th,
+  .print-sheet.crew-bw td,
+  .print-sheet.crew-bw table {
+    border-color: #000 !important;
+    color: #000 !important;
+  }
+  .print-sheet.crew-bw .muted {
+    color: #000 !important;
+  }
+  .print-sheet.crew-bw svg :is(rect, polygon, line, ellipse, circle, path, polyline)[stroke]:not([stroke="none"]) {
+    stroke: #000 !important;
+  }
+  .print-sheet.crew-bw svg :is(rect, polygon, ellipse, circle, path, polyline)[fill^="#"] {
+    fill: #fff !important;
+  }
+  .print-sheet.crew-bw svg pattern line {
+    stroke: #000 !important;
+    stroke-opacity: 1 !important;
+  }
+  .print-sheet.crew-bw svg text {
+    fill: #000 !important;
+    stroke: none !important;
+  }
+  .print-sheet.crew-bw .filler-callout rect {
+    fill: #fff !important;
+    stroke: #000 !important;
+  }
+  .print-sheet.crew-bw .filler-callout text {
+    fill: #000 !important;
+  }
   .print-parts {
     break-inside: auto;
     page-break-inside: auto;
     background: #fff;
+    page: landscape-sheet;
   }
   .print-parts h2 { break-after: avoid; page-break-after: avoid; }
   .print-parts table {
@@ -451,5 +509,7 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
   }
   .print-parts thead { display: table-header-group; }
   .print-parts tr { break-inside: avoid; page-break-inside: avoid; }
-  @page { size: landscape; margin: 0.4in; }
+  @page { size: letter landscape; margin: 0.35in; }
+  @page landscape-sheet { size: letter landscape; margin: 0.35in; }
+  @page portrait-plan { size: letter portrait; margin: 0.35in; }
 }
