@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build preview
+        env:
+          VITE_BASE: /highland-cabinet-planner/preview/
+        run: npm run build
+      - name: Publish preview folder only
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "JTEIII"
+          git config user.email "362141613+JTEIII@users.noreply.github.com"
+
+          PAGES_DIR="${RUNNER_TEMP}/gh-pages"
+          rm -rf "${PAGES_DIR}"
+          if git fetch origin gh-pages; then
+            git worktree add -B gh-pages "${PAGES_DIR}" origin/gh-pages
+          else
+            git worktree add --orphan -b gh-pages "${PAGES_DIR}"
+          fi
+
+          rm -rf "${PAGES_DIR}/preview"
+          mkdir -p "${PAGES_DIR}/preview"
+          cp -a dist/. "${PAGES_DIR}/preview/"
+          touch "${PAGES_DIR}/.nojekyll"
+
+          git -C "${PAGES_DIR}" add preview .nojekyll
+          if git -C "${PAGES_DIR}" diff --cached --quiet; then
+            echo "Preview folder already matches this build."
+            exit 0
+          fi
+          git -C "${PAGES_DIR}" commit -m "Publish preview build"
+          git -C "${PAGES_DIR}" push origin gh-pages

@@ -14,12 +14,14 @@ Fast 2D cabinet planner for Highland Cabinetry Shaker & Nano (June 2025). Built 
 npm install
 npm run dev
 npm test
+npm run test:e2e
+npm run test:all
 npm run typecheck
 npm run build
 npm run --silent darryl -- schema
 ```
 
-Production builds use `base: '/highland-cabinet-planner/'` for GitHub Pages.
+Production builds default to `base: '/highland-cabinet-planner/'` for GitHub Pages. Set `VITE_BASE` to override that path, including `/highland-cabinet-planner/preview/` for the preview site.
 
 ## Share links and Darryl CLI
 
