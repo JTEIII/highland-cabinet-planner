@@ -1,10 +1,12 @@
 import { useState, type PointerEvent } from 'react'
 import { BathFixtureElevation } from './BathFixtureGraphics'
+import { CabinetFaceElevation } from './CabinetFaceElevation'
 import { FillerCallout, FillerHatchPattern } from './FillerGraphics'
 import { useFillerHatchId } from './useFillerHatchId'
 import { useSvgZoom } from './useSvgZoom'
 import { ZoomBar } from './ZoomBar'
 import { formatViewBox } from '../lib/zoom'
+import { cabinetFaceHeightIn, cabinetFacePalette, isCabinetFaceSku } from '../lib/cabinetFaces'
 import { getSku, isBathFixtureSku } from '../lib/catalog'
 import { elevationBoxes, hoodClearance, hoodSideGaps, isRangeHoodSku, openingRect } from '../lib/geometry'
 import {
@@ -337,6 +339,16 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                     strokeWidth={0.55}
                   />
                 )}
+                {isCabinetFaceSku(box.item.sku) && !filler && (
+                  <CabinetFaceElevation
+                    sku={box.item.sku}
+                    x={padX + box.x}
+                    y={padY + box.y}
+                    width={box.w}
+                    height={cabinetFaceHeightIn(box.item.sku, box.h, room.toeKickIn)}
+                    crewBw={crewBw}
+                  />
+                )}
                 {isRangeHoodSku(box.item.sku) && (
                   <>
                     <polygon
@@ -358,30 +370,69 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                 )}
               </>
             )}
-            {!narrowFiller && (
-              <text
-                x={padX + box.x + box.w / 2}
-                y={fixture ? padY + box.y - 1.6 : padY + box.y + (box.h < 12 ? box.h / 2 + 1.1 : Math.min(box.h / 2, 10))}
-                textAnchor="middle"
-                className="svg-label"
-                clipPath={fixture || filler ? undefined : `url(#clip-${box.item.id})`}
-                fontSize={filler ? 4 : fitBoxLabel(box.item.sku, box.w).fontSize}
-                fontWeight={filler ? 700 : undefined}
-                fill={filler ? FILLER_CALLOUT_TEXT : undefined}
-              >
-                {filler ? fillerLabel : fitBoxLabel(box.item.sku, box.w).text}
-              </text>
-            )}
-            {!fixture && box.w >= 12 && box.h >= 12 && (
-              <text
-                x={padX + box.x + box.w / 2}
-                y={padY + box.y + Math.min(box.h / 2, 10) + 5}
-                textAnchor="middle"
-                className="svg-tiny"
-              >
-                {getSku(box.item.sku)?.category.includes('Sink') ? `sink · ${formatInches(box.item.widthIn)}` : formatInches(box.item.widthIn)}
-              </text>
-            )}
+            {!narrowFiller && (() => {
+              const faceCabinet = isCabinetFaceSku(box.item.sku) && !filler && !fixture
+              const skuFit = filler ? { text: fillerLabel, fontSize: 4 } : fitBoxLabel(box.item.sku, box.w)
+              const toeKickLabel = faceCabinet && (/^(2DB|3DB|VDB|BWRC)/.test(box.item.sku) || box.item.sku === 'BMC30' || box.item.sku === 'SP09')
+              const showWidth = !fixture && box.w >= 12 && box.h >= 12 && !toeKickLabel
+              const widthText = showWidth
+                ? (getSku(box.item.sku)?.category.includes('Sink') ? `sink · ${formatInches(box.item.widthIn)}` : formatInches(box.item.widthIn))
+                : ''
+              const faceH = faceCabinet ? cabinetFaceHeightIn(box.item.sku, box.h, room.toeKickIn) : box.h
+              const labelY = fixture
+                ? padY + box.y - 1.6
+                : faceCabinet && box.h < 12
+                  ? padY + box.y - 1.4
+                  : toeKickLabel
+                    ? padY + box.y + box.h - 1.35
+                    : faceCabinet
+                      ? padY + box.y + faceH - (showWidth ? 6.4 : 3.6)
+                      : padY + box.y + (box.h < 12 ? box.h / 2 + 1.1 : Math.min(box.h / 2, 10))
+              const halo = cabinetFacePalette(crewBw).halo
+              const skuText = toeKickLabel && box.w >= 14 ? `${skuFit.text} ${formatInches(box.item.widthIn)}` : skuFit.text
+              const pillW = Math.min(box.w - 0.8, Math.max(skuText.length, widthText.length) * skuFit.fontSize * 0.62 + 2.2)
+              const pillH = toeKickLabel ? 4.1 : showWidth ? 11.2 : 5.6
+              return (
+                <>
+                  {faceCabinet && (
+                    <rect
+                      className="cabinet-label-halo"
+                      x={padX + box.x + box.w / 2 - pillW / 2}
+                      y={toeKickLabel ? labelY - 3.1 : labelY - skuFit.fontSize}
+                      width={pillW}
+                      height={pillH}
+                      rx={1.1}
+                      fill={halo}
+                      fillOpacity={crewBw ? 1 : 0.9}
+                      stroke="none"
+                    />
+                  )}
+                  <text
+                    x={padX + box.x + box.w / 2}
+                    y={labelY}
+                    textAnchor="middle"
+                    className="svg-label"
+                    clipPath={fixture || filler || faceCabinet ? undefined : `url(#clip-${box.item.id})`}
+                    fontSize={toeKickLabel ? Math.min(skuFit.fontSize, 3.1) : skuFit.fontSize}
+                    fontWeight={filler || faceCabinet ? 700 : undefined}
+                    fill={filler ? FILLER_CALLOUT_TEXT : crewBw ? '#000000' : undefined}
+                  >
+                    {skuText}
+                  </text>
+                  {showWidth && (
+                    <text
+                      x={padX + box.x + box.w / 2}
+                      y={faceCabinet ? labelY + 4.4 : padY + box.y + Math.min(box.h / 2, 10) + 5}
+                      textAnchor="middle"
+                      className="svg-tiny"
+                      fill={crewBw ? '#000000' : undefined}
+                    >
+                      {widthText}
+                    </text>
+                  )}
+                </>
+              )
+            })()}
           </g>
         )
       })}

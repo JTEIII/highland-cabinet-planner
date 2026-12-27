@@ -480,7 +480,8 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
   .print-sheet.crew-bw svg :is(rect, polygon, line, ellipse, circle, path, polyline)[stroke]:not([stroke="none"]) {
     stroke: #000 !important;
   }
-  .print-sheet.crew-bw svg :is(rect, polygon, ellipse, circle, path, polyline)[fill^="#"] {
+  .print-sheet.crew-bw svg :is(rect, polygon, ellipse, circle, path, polyline)[fill^="#"],
+  .print-sheet.crew-bw svg :is(rect, polygon, ellipse, circle, path, polyline)[fill^="rgb"] {
     fill: #fff !important;
   }
   .print-sheet.crew-bw svg .door-swing-arc,
