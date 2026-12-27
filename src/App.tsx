@@ -14,12 +14,14 @@ import {
   islandAsWall,
   islandOrientationLabel,
   largestGap,
+  offsetAlongWall,
   planGhostRunsForItem,
   planGhostRunsForSku,
   runMath,
   snapAlongRun,
   type PlanGhost,
 } from './lib/geometry'
+import { POLYGON_STARTERS, polygonValidationError, snapPolygonVertices } from './lib/polygon'
 import { elevationOffsetFromSvgX } from './lib/elevationLayout'
 import { planPrintOrientation, printElevationWalls } from './lib/printLayout'
 import { formatInches, parseInches } from './lib/inches'
@@ -61,7 +63,18 @@ import {
   updateActiveRoom,
   type AddRoomKind,
 } from './lib/project'
-import { createLayoutFromPreset, renameWall, rotateIsland, setIslandPosition, setIslandSize, setWallLength } from './lib/rooms'
+import {
+  addPolygonCorner,
+  createLayoutFromPreset,
+  removePolygonCorner,
+  renameWall,
+  rotateIsland,
+  setIslandPosition,
+  setIslandSize,
+  setLayoutPolygon,
+  setWallLength,
+  updatePolygonCorner,
+} from './lib/rooms'
 import { createSampleLShape } from './lib/sample'
 import { buildProjectShareUrl, decodeProjectFromUrlOrToken, shareLinkExceedsCap } from './lib/shareLink'
 import {
@@ -85,6 +98,7 @@ import {
   type Finish,
   type HouseProject,
   type Layout,
+  type Opening,
   type RunKind,
   type Selection,
   type UpperHeight,
@@ -149,6 +163,19 @@ function roomKindOf(layout: Layout): RoomKind {
 
 function trayFor(layout: Layout): TrayTab {
   return layout.preset === 'bath-vanity' ? 'Vanity' : 'Base'
+}
+
+function doorSwingChoice(opening: Opening): string {
+  if (opening.kind !== 'door' || (opening.swing !== 'in' && opening.swing !== 'out')) return 'none'
+  return `${opening.swing}-${opening.hinge === 'end' ? 'end' : 'start'}`
+}
+
+function doorSwingPatch(choice: string): Pick<Opening, 'swing' | 'hinge'> {
+  if (choice === 'in-start') return { swing: 'in', hinge: 'start' }
+  if (choice === 'in-end') return { swing: 'in', hinge: 'end' }
+  if (choice === 'out-start') return { swing: 'out', hinge: 'start' }
+  if (choice === 'out-end') return { swing: 'out', hinge: 'end' }
+  return { swing: 'none', hinge: 'start' }
 }
 
 function shapeOf(layout: Layout): ShapeId {
@@ -263,6 +290,7 @@ export default function App() {
   const [orderScope, setOrderScope] = useState<'house' | 'room'>('house')
   const [copiedLink, setCopiedLink] = useState(false)
   const [viewEpoch, setViewEpoch] = useState(0)
+  const [polygonNotice, setPolygonNotice] = useState<{ roomId: string; message: string } | null>(null)
   const [shareFallback, setShareFallback] = useState<string | null>(null)
   const [badge, setBadge] = useState<string | null>(null)
   const [fridgeNotice, setFridgeNotice] = useState<string | null>(null)
@@ -574,7 +602,7 @@ export default function App() {
       if (hitSvg(svg, clientX, clientY) && svg) {
         const pt = svgPoint(svg, clientX, clientY)
         if (!pt) return null
-        const along = (pt.x - host.originX) * host.dirX + (pt.y - host.originY) * host.dirY
+        const along = offsetAlongWall(host, pt.x, pt.y)
         return snapAlongRun(along - widthIn / 2, widthIn, host.lengthIn, anchors)
       }
     }
@@ -984,6 +1012,25 @@ export default function App() {
           <div className="choice-row">
             <button type="button" onClick={() => requestSample(1)}>Load sample layout</button>
             <button type="button" onClick={() => requestFresh()}>Start fresh</button>
+            <button
+              type="button"
+              className={layout.preset === 'custom' && !layout.polygon ? 'active' : ''}
+              onClick={() => patch(createLayoutFromPreset('custom', layout.name || 'Custom Room'))}
+            >
+              Custom Room
+            </button>
+            <button
+              type="button"
+              className={layout.polygon ? 'active' : ''}
+              data-testid="custom-polygon"
+              onClick={() => {
+                const base = layout.polygon ? layout : createLayoutFromPreset('custom', layout.name || 'Angled Bath')
+                setPolygonNotice(null)
+                patch(setLayoutPolygon({ ...base, name: layout.name || 'Angled Bath', finish: layout.finish }, POLYGON_STARTERS[2].vertices))
+              }}
+            >
+              Custom Polygon
+            </button>
           </div>
           <div className="step1-grid">
           <div className="view-card outline-card">
@@ -1035,11 +1082,103 @@ export default function App() {
               <button type="button" disabled={project.rooms.length <= 1} onClick={requestDeleteRoom}>Delete this room</button>
             </div>
           </div>
+          {layout.polygon && (
+            <div className="polygon-editor" data-testid="polygon-editor">
+              <h3>Custom polygon</h3>
+              <p className="muted">Edit corner points in inches. Walls follow the outline, and cabinets face into the room.</p>
+              <div className="choice-row">
+                {POLYGON_STARTERS.map((starter) => (
+                  <button
+                    key={starter.id}
+                    type="button"
+                    onClick={() => {
+                      setPolygonNotice(null)
+                      patch(setLayoutPolygon(layout, starter.vertices))
+                    }}
+                  >
+                    {starter.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={layout.polygon.length >= 12}
+                  onClick={() => {
+                    const vertices = layout.polygon
+                    if (!vertices) return
+                    const last = vertices[vertices.length - 1]
+                    const first = vertices[0]
+                    const next = [...vertices, { x: (last.x + first.x) / 2, y: (last.y + first.y) / 2 }]
+                    const error = polygonValidationError(snapPolygonVertices(next))
+                    if (error) {
+                      setPolygonNotice({ roomId: layout.id, message: error })
+                      return
+                    }
+                    setPolygonNotice(null)
+                    patch(addPolygonCorner(layout))
+                  }}
+                >
+                  Add corner
+                </button>
+              </div>
+              {polygonNotice?.roomId === layout.id && <p className="cap-note" data-testid="polygon-notice">{polygonNotice.message}</p>}
+              <div className="room-grid">
+                {layout.polygon.map((vertex, index) => (
+                  <div key={`corner-${index}`} className="wall-edit">
+                    <InchField
+                      label={`Corner ${index + 1} X`}
+                      value={vertex.x}
+                      onChange={(v) => {
+                        const next = layout.polygon!.map((corner, cornerIndex) => (cornerIndex === index ? { ...corner, x: v } : corner))
+                        const error = polygonValidationError(snapPolygonVertices(next))
+                        if (error) {
+                          setPolygonNotice({ roomId: layout.id, message: error })
+                          return
+                        }
+                        setPolygonNotice(null)
+                        patch(updatePolygonCorner(layout, index, { x: v }))
+                      }}
+                    />
+                    <InchField
+                      label={`Corner ${index + 1} Y`}
+                      value={vertex.y}
+                      onChange={(v) => {
+                        const next = layout.polygon!.map((corner, cornerIndex) => (cornerIndex === index ? { ...corner, y: v } : corner))
+                        const error = polygonValidationError(snapPolygonVertices(next))
+                        if (error) {
+                          setPolygonNotice({ roomId: layout.id, message: error })
+                          return
+                        }
+                        setPolygonNotice(null)
+                        patch(updatePolygonCorner(layout, index, { y: v }))
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={layout.polygon!.length <= 3}
+                      onClick={() => {
+                        const next = layout.polygon!.filter((_, cornerIndex) => cornerIndex !== index)
+                        const error = polygonValidationError(snapPolygonVertices(next))
+                        if (error) {
+                          setPolygonNotice({ roomId: layout.id, message: error })
+                          return
+                        }
+                        setPolygonNotice(null)
+                        patch(removePolygonCorner(layout, index))
+                      }}
+                    >
+                      Remove corner
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="room-grid">
             {layout.walls.map((w) => (
               <div key={w.id} className="wall-edit">
                 <label className="field"><span>Wall name</span><input value={w.name} maxLength={120} onChange={(e) => patch(renameWall(layout, w.id, e.target.value))} /></label>
-                <InchField label={`${w.name} length`} value={w.lengthIn} min={12} onChange={(v) => patch(setWallLength(layout, w.id, v))} />
+                {!layout.polygon && <InchField label={`${w.name} length`} value={w.lengthIn} min={12} onChange={(v) => patch(setWallLength(layout, w.id, v))} />}
+                {layout.polygon && <p className="muted">{w.name} · {formatInches(w.lengthIn)}</p>}
               </div>
             ))}
             {layout.island?.enabled && (
@@ -1138,6 +1277,22 @@ export default function App() {
                   <InchField label="Inches from corner" value={selectedOpening.offsetIn} live onChange={(v) => patch(updateOpening(layout, wall.id, selectedOpening.id, { offsetIn: v }))} />
                   <InchField label="Width" value={selectedOpening.widthIn} live onChange={(v) => patch(updateOpening(layout, wall.id, selectedOpening.id, { widthIn: v }))} />
                   {selectedOpening.kind === 'window' && <InchField label="Sill height" value={selectedOpening.sillIn} live onChange={(v) => patch(updateOpening(layout, wall.id, selectedOpening.id, { sillIn: v }))} />}
+                  {selectedOpening.kind === 'door' && (
+                    <label className="field">
+                      <span>Door swing</span>
+                      <select
+                        data-testid="door-swing"
+                        value={doorSwingChoice(selectedOpening)}
+                        onChange={(e) => patch(updateOpening(layout, wall.id, selectedOpening.id, doorSwingPatch(e.target.value)))}
+                      >
+                        <option value="none">Cased opening / none</option>
+                        <option value="in-start">Inswing (hinge at wall start)</option>
+                        <option value="in-end">Inswing (hinge at wall end)</option>
+                        <option value="out-start">Outswing (hinge at wall start)</option>
+                        <option value="out-end">Outswing (hinge at wall end)</option>
+                      </select>
+                    </label>
+                  )}
                   <button type="button" onClick={() => { patch(removeOpening(layout, wall.id, selectedOpening.id)); setSelected(null) }}>Delete</button>
                 </>
               )}

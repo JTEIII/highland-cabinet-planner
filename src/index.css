@@ -134,6 +134,9 @@ h1 { font-size: 1.45rem; }
 .step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shape-card { min-height: 74px; padding: 8px 6px; }
 .wall-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; min-width: 0; align-items: start; }
+.polygon-editor { display: grid; gap: 8px; margin: 8px 0 12px; }
+.polygon-editor h3 { margin: 0; }
+.door-swing-arc { fill: none; }
 .choice-row, .wall-row, .tool-row, .math-actions, .parts-head, .selected-bar {
   display: flex;
   flex-wrap: wrap;
@@ -478,6 +481,18 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
     stroke: #000 !important;
   }
   .print-sheet.crew-bw svg :is(rect, polygon, ellipse, circle, path, polyline)[fill^="#"] {
+    fill: #fff !important;
+  }
+  .print-sheet.crew-bw svg .door-swing-arc,
+  .print-sheet.crew-bw svg path.door-swing-arc {
+    fill: none !important;
+    stroke: #000 !important;
+  }
+  .print-sheet.crew-bw svg .door-leaf,
+  .print-sheet.crew-bw svg .plan-floor {
+    stroke: #000 !important;
+  }
+  .print-sheet.crew-bw svg .plan-floor {
     fill: #fff !important;
   }
   .print-sheet.crew-bw svg pattern line {

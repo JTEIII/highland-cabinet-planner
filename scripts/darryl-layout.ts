@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { darrylSchemaExample, decodeDarrylLayout, encodeDarrylLayout } from '../src/lib/darryl.ts'
+import { darrylSchemaExample, darrylSchemaNotes, decodeDarrylLayout, encodeDarrylLayout } from '../src/lib/darryl.ts'
 import { DEFAULT_SHARE_BASE_URL } from '../src/lib/shareLink.ts'
 
 function usage(): never {
@@ -38,7 +38,10 @@ const args = process.argv.slice(2)
 const command = args[0]
 
 if (command === 'schema') {
-  printJson(darrylSchemaExample())
+  printJson({
+    ...darrylSchemaExample(),
+    _schema: darrylSchemaNotes(),
+  })
   process.exit(0)
 }
 

@@ -1,5 +1,6 @@
 import { getSku } from './catalog'
 import { addInches, snapInches, subInches } from './inches'
+import { layoutPolygonVertices } from './polygon'
 import { upperBottomIn, upperTopIn } from './rooms'
 import type {
   CatalogItem,
@@ -252,6 +253,69 @@ export function wallPoint(wall: Wall, offsetIn: number, depthIn: number): { x: n
   }
 }
 
+/** Project a plan point onto the wall direction. Used by drag on straight and angled walls. */
+export function offsetAlongWall(wall: Pick<Wall, 'originX' | 'originY' | 'dirX' | 'dirY'>, x: number, y: number): number {
+  return (x - wall.originX) * wall.dirX + (y - wall.originY) * wall.dirY
+}
+
+/** Outside offset for a wall name, clearing any outswing door leaf. */
+export function wallLabelDepth(wall: Pick<Wall, 'openings'>): number {
+  const outswing = wall.openings
+    .filter((opening) => opening.kind === 'door' && opening.swing === 'out')
+    .reduce((max, opening) => Math.max(max, opening.widthIn), 0)
+  return outswing > 0 ? -(outswing + 18) : -16
+}
+
+/** Readable plan-label rotation in degrees. Keeps text right-side up on angled walls. */
+export function planLabelAngleDeg(wall: Pick<Wall, 'dirX' | 'dirY'>): number {
+  let deg = (Math.atan2(wall.dirY, wall.dirX) * 180) / Math.PI
+  if (deg > 90) deg -= 180
+  if (deg < -90) deg += 180
+  return deg
+}
+
+export interface DoorSwingGeometry {
+  hinge: { x: number; y: number }
+  latch: { x: number; y: number }
+  leafTip: { x: number; y: number }
+  arcPath: string
+  points: { x: number; y: number }[]
+}
+
+function openingSwing(opening: Opening): 'in' | 'out' | null {
+  if (opening.kind !== 'door') return null
+  if (opening.swing === 'in' || opening.swing === 'out') return opening.swing
+  return null
+}
+
+/** MagicPlan-style door leaf and 90° swing arc in plan inches. */
+export function doorSwingGeometry(wall: Wall, opening: Opening): DoorSwingGeometry | null {
+  const swing = openingSwing(opening)
+  if (!swing) return null
+  const hingeAtStart = opening.hinge !== 'end'
+  const hingeOffset = hingeAtStart ? opening.offsetIn : opening.offsetIn + opening.widthIn
+  const latchOffset = hingeAtStart ? opening.offsetIn + opening.widthIn : opening.offsetIn
+  const hinge = wallPoint(wall, hingeOffset, 0)
+  const latch = wallPoint(wall, latchOffset, 0)
+  const openSign = swing === 'in' ? 1 : -1
+  const leafTip = {
+    x: hinge.x + wall.inwardX * openSign * opening.widthIn,
+    y: hinge.y + wall.inwardY * openSign * opening.widthIn,
+  }
+  const lx = latch.x - hinge.x
+  const ly = latch.y - hinge.y
+  const tx = leafTip.x - hinge.x
+  const ty = leafTip.y - hinge.y
+  const sweep = lx * ty - ly * tx > 0 ? 1 : 0
+  const radius = opening.widthIn
+  const arcPath = `M ${latch.x} ${latch.y} A ${radius} ${radius} 0 0 ${sweep} ${leafTip.x} ${leafTip.y}`
+  const mid = {
+    x: hinge.x + (lx + tx) * Math.SQRT1_2,
+    y: hinge.y + (ly + ty) * Math.SQRT1_2,
+  }
+  return { hinge, latch, leafTip, arcPath, points: [hinge, latch, leafTip, mid] }
+}
+
 export function itemFootprint(wall: Wall, item: PlacedItem, dashed: boolean): Footprint {
   const d = item.depthIn || (dashed ? 12 : 24)
   const p1 = wallPoint(wall, item.offsetIn, 0)
@@ -403,17 +467,26 @@ export function planBounds(layout: Layout): PlanRect {
     xs.push(x)
     ys.push(y)
   }
+  const polygon = layoutPolygonVertices(layout)
+  if (polygon) {
+    for (const vertex of polygon) push(vertex.x, vertex.y)
+  }
   for (const wall of layout.walls) {
     const a = wallEndPoint(wall, 'start')
     const b = wallEndPoint(wall, 'end')
     push(a.x, a.y)
     push(b.x, b.y)
-    const label = wallPoint(wall, wall.lengthIn / 2, -22)
+    const label = wallPoint(wall, wall.lengthIn / 2, wallLabelDepth(wall) - 6)
     push(label.x, label.y)
     push(label.x + wall.dirX * 22, label.y + wall.dirY * 22)
     push(label.x - wall.dirX * 22, label.y - wall.dirY * 22)
     push(a.x + wall.inwardX * 30, a.y + wall.inwardY * 30)
     push(b.x + wall.inwardX * 30, b.y + wall.inwardY * 30)
+    for (const opening of wall.openings) {
+      const swing = doorSwingGeometry(wall, opening)
+      if (!swing) continue
+      for (const point of swing.points) push(point.x, point.y)
+    }
     for (const item of wall.items) {
       const sku = getSku(item.sku)
       const footprint = sku?.isCorner ? cornerFootprint(wall, item, layout) : itemFootprint(wall, item, itemDrawsAsUpper(item))

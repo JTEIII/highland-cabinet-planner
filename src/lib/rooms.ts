@@ -1,6 +1,7 @@
 import { applyDefaultWallFillers } from './defaultFillers'
 import { newId } from './ids'
-import type { Island, IslandRotation, Layout, RoomPresetId, RoomSettings, UpperHeight, Wall, WallRole } from './types'
+import { applyPolygonToLayout, wallsFormClosedLoop } from './polygon'
+import type { Island, IslandRotation, Layout, PlanVertex, RoomPresetId, RoomSettings, UpperHeight, Wall, WallRole } from './types'
 
 export const DEFAULT_ROOM: RoomSettings = {
   ceilingHeightIn: 96,
@@ -128,8 +129,18 @@ function setPose(wall: Wall, originX: number, originY: number, dirX: number, dir
   return { ...wall, originX, originY, dirX, dirY, inwardX, inwardY }
 }
 
+export interface LayoutWallGeometryOptions {
+  /** Keep explicit free-wall poses from polygon rooms or packed share-link geometry. */
+  preserveFreePoses?: boolean
+}
+
 /** Place walls in plan inches. North wall sits at the top; cabinets face into the room. */
-export function layoutWallGeometry(walls: Wall[], island: Island | null): { walls: Wall[]; island: Island | null } {
+export function layoutWallGeometry(
+  walls: Wall[],
+  island: Island | null,
+  options?: LayoutWallGeometryOptions,
+): { walls: Wall[]; island: Island | null } {
+  const preserveFree = Boolean(options?.preserveFreePoses) || wallsFormClosedLoop(walls)
   const byRole = (role: WallRole) => walls.find((w) => w.role === role)
   const north = byRole('north')
   const west = byRole('west')
@@ -168,6 +179,7 @@ export function layoutWallGeometry(walls: Wall[], island: Island | null): { wall
 
   const withFree = placed.map((wall) => {
     if (wall.role !== 'free') return wall
+    if (preserveFree) return wall
     const posed = setPose(wall, 0, cursorY, 1, 0, 0, 1)
     cursorY += 48
     return posed
@@ -251,7 +263,7 @@ export function setWallLength(layout: Layout, wallId: string, lengthIn: number):
     wallId,
     lengthIn,
   )
-  const geo = layoutWallGeometry(walls, layout.island)
+  const geo = layoutWallGeometry(walls, layout.island, { preserveFreePoses: Boolean(layout.polygon) })
   return { ...layout, walls: geo.walls, island: geo.island }
 }
 
@@ -259,14 +271,46 @@ export function addCustomWall(layout: Layout, name = `Wall ${String.fromCharCode
   const wall = wallFromSeed({ name, lengthIn: 96, role: 'free' })
   const walls = [...layout.walls, wall]
   const geo = layoutWallGeometry(walls, layout.island)
-  return { ...layout, preset: 'custom', walls: geo.walls, island: geo.island }
+  const next = { ...layout, preset: 'custom' as const, walls: geo.walls, island: geo.island }
+  delete next.polygon
+  return next
 }
 
 export function removeWall(layout: Layout, wallId: string): Layout {
   if (layout.walls.length <= 1) return layout
   const walls = layout.walls.filter((w) => w.id !== wallId)
   const geo = layoutWallGeometry(walls, layout.island)
-  return { ...layout, preset: 'custom', walls: geo.walls, island: geo.island }
+  const next = { ...layout, preset: 'custom' as const, walls: geo.walls, island: geo.island }
+  delete next.polygon
+  return next
+}
+
+export function setLayoutPolygon(layout: Layout, vertices: PlanVertex[]): Layout {
+  return applyPolygonToLayout(layout, vertices)
+}
+
+export function addPolygonCorner(layout: Layout): Layout {
+  const vertices = layout.polygon
+  if (!vertices || vertices.length >= 12) return layout
+  const last = vertices[vertices.length - 1]
+  const first = vertices[0]
+  const mid = { x: (last.x + first.x) / 2, y: (last.y + first.y) / 2 }
+  return applyPolygonToLayout(layout, [...vertices, mid])
+}
+
+export function removePolygonCorner(layout: Layout, index: number): Layout {
+  const vertices = layout.polygon
+  if (!vertices || vertices.length <= 3) return layout
+  return applyPolygonToLayout(layout, vertices.filter((_, i) => i !== index))
+}
+
+export function updatePolygonCorner(layout: Layout, index: number, patch: Partial<PlanVertex>): Layout {
+  const vertices = layout.polygon
+  if (!vertices || !vertices[index]) return layout
+  return applyPolygonToLayout(
+    layout,
+    vertices.map((vertex, i) => (i === index ? { ...vertex, ...patch } : vertex)),
+  )
 }
 
 export function setIslandSize(layout: Layout, widthIn: number, depthIn: number): Layout {

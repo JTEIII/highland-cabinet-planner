@@ -9,6 +9,7 @@ import { getSku, isBathFixtureSku } from '../lib/catalog'
 import {
   computeWalkways,
   cornerFootprint,
+  doorSwingGeometry,
   ghostVisibleOnPlanLayer,
   islandItemPlanRect,
   islandPlanBox,
@@ -17,6 +18,8 @@ import {
   hoodPlanLabel,
   itemOccupiesPlanRun,
   itemVisibleOnPlanLayer,
+  planLabelAngleDeg,
+  wallLabelDepth,
   planLayerItems,
   planLayerShowsIsland,
   planLayerShowsWalkways,
@@ -26,6 +29,7 @@ import {
   type PlanGhost,
   type PlanLayer,
 } from '../lib/geometry'
+import { layoutPolygonVertices } from '../lib/polygon'
 import { formatInches } from '../lib/inches'
 import { isSinkSku } from '../lib/geometry'
 import { fitBoxLabel } from '../lib/labels'
@@ -160,7 +164,8 @@ export function PlanView({
     const labelPoint = labelDepth == null ? { x: cx, y: cy } : wallPoint(wall, item.offsetIn + item.widthIn / 2, labelDepth)
     const hoodLabel = hoodPlanLabel(item.sku)
     const fitted = fitBoxLabel(hoodLabel ?? item.sku, Math.max(item.widthIn, 6))
-    const verticalWall = Math.abs(wall.dirY) > 0.5
+    const labelAngle = planLabelAngleDeg(wall)
+    const rotateLabel = Math.abs(labelAngle) > 0.5
     return (
       <g
         key={item.id}
@@ -192,7 +197,7 @@ export function PlanView({
             dominantBaseline="middle"
             className="svg-label"
             fontSize={fitted.fontSize}
-            transform={fixture && verticalWall ? `rotate(-90 ${labelPoint.x} ${labelPoint.y})` : undefined}
+            transform={rotateLabel ? `rotate(${labelAngle} ${labelPoint.x} ${labelPoint.y})` : undefined}
           >
             {hoodLabel ?? fitted.text}
           </text>
@@ -238,20 +243,33 @@ export function PlanView({
         <FillerHatchPattern id={fillerHatchId} crewBw={crewBw} />
       </defs>
       <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill={crewBw ? '#ffffff' : '#f7f4ee'} />
+      {(() => {
+        const floor = layoutPolygonVertices(layout)
+        if (!floor) return null
+        return (
+          <polygon
+            className="plan-floor"
+            points={poly(floor)}
+            fill={crewBw ? '#ffffff' : '#eef3f6'}
+            stroke="none"
+          />
+        )
+      })()}
       {layout.walls.map((wall) => {
         const a = wallEndPoint(wall, 'start')
         const b = wallEndPoint(wall, 'end')
-        const label = wallPoint(wall, wall.lengthIn / 2, -16)
+        const label = wallPoint(wall, wall.lengthIn / 2, wallLabelDepth(wall))
+        const labelAngle = planLabelAngleDeg(wall)
         return (
           <g key={wall.id} onClick={() => onSelectWall(wall.id)} className="wall-hit">
-            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={wallFill(wall, selectedWallId)} strokeWidth={3.2} />
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={crewBw ? '#000000' : wallFill(wall, selectedWallId)} strokeWidth={3.2} />
             <text
               x={label.x}
               y={label.y}
               textAnchor="middle"
               className="svg-label wall-name"
               fontSize={4.2}
-              transform={Math.abs(wall.dirY) > 0.5 ? `rotate(-90 ${label.x} ${label.y})` : undefined}
+              transform={Math.abs(labelAngle) > 0.5 ? `rotate(${labelAngle} ${label.x} ${label.y})` : undefined}
             >
               {wall.name} {formatInches(wall.lengthIn)}
             </text>
@@ -279,6 +297,31 @@ export function PlanView({
                     stroke={isSel ? '#c45c26' : op.kind === 'window' ? '#1d6f9f' : '#8a4b12'}
                     strokeWidth={isSel ? 6 : 5}
                   />
+                  {(() => {
+                    const swing = doorSwingGeometry(wall, op)
+                    if (!swing) return null
+                    const stroke = crewBw ? '#000000' : isSel ? '#c45c26' : '#8a4b12'
+                    return (
+                      <g className="door-swing" data-swing={op.swing} data-hinge={op.hinge ?? 'start'}>
+                        <line
+                          className="door-leaf"
+                          x1={swing.hinge.x}
+                          y1={swing.hinge.y}
+                          x2={swing.leafTip.x}
+                          y2={swing.leafTip.y}
+                          stroke={stroke}
+                          strokeWidth={1.4}
+                        />
+                        <path
+                          className="door-swing-arc"
+                          d={swing.arcPath}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={1.1}
+                        />
+                      </g>
+                    )
+                  })()}
                 </g>
               )
             })}
@@ -432,7 +475,11 @@ export function PlanView({
         </g>
         )
       })()}
-      {!outlineOnly && showWalkways && walks.map((walk) => (
+      {!outlineOnly && showWalkways && walks.map((walk, index) => {
+        const vertical = Math.abs(walk.x2 - walk.x1) < 0.5
+        const horizontal = Math.abs(walk.y2 - walk.y1) < 0.5
+        const shift = index * 8
+        return (
         <g key={walk.id} className="plan-walk">
           <line
             x1={walk.x1}
@@ -444,8 +491,8 @@ export function PlanView({
             strokeDasharray="2 1.5"
           />
           <text
-            x={(walk.x1 + walk.x2) / 2 + (Math.abs(walk.x2 - walk.x1) < 0.5 ? 14 : 0)}
-            y={(walk.y1 + walk.y2) / 2 + (Math.abs(walk.y2 - walk.y1) < 0.5 ? -5 : 0)}
+            x={(walk.x1 + walk.x2) / 2 + (vertical ? 14 : 0)}
+            y={(walk.y1 + walk.y2) / 2 + (horizontal ? -10 : 0) + shift}
             textAnchor="middle"
             className={`svg-label ${walk.status === 'ok' ? '' : 'warn'}`}
             fontSize={4.2}
@@ -453,7 +500,8 @@ export function PlanView({
             {formatInches(walk.clearanceIn)} aisle
           </text>
         </g>
-      ))}
+        )
+      })}
       {!outlineOnly && (
         <g className="filler-callouts-layer">
           {layout.walls.flatMap((wall) => {

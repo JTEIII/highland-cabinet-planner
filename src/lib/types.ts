@@ -97,6 +97,9 @@ export interface PlacedItem {
   label?: string
 }
 
+export type DoorSwing = 'none' | 'in' | 'out'
+export type DoorHinge = 'start' | 'end'
+
 export interface Opening {
   id: string
   kind: 'window' | 'door'
@@ -104,6 +107,15 @@ export interface Opening {
   widthIn: number
   heightIn: number
   sillIn: number
+  /** Door swing. Omitted or `'none'` keeps cased openings and older layouts unchanged. */
+  swing?: DoorSwing
+  /** Hinge side along the wall offset direction. Omitted means `'start'`. */
+  hinge?: DoorHinge
+}
+
+export interface PlanVertex {
+  x: number
+  y: number
 }
 
 export interface Wall {
@@ -165,6 +177,8 @@ export interface Layout {
   walls: Wall[]
   island: Island | null
   trim?: TrimItem[]
+  /** Ordered closed-loop corners for a custom polygon room, in plan inches. */
+  polygon?: PlanVertex[]
 }
 
 export interface HouseProject {

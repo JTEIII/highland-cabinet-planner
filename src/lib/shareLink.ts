@@ -1,5 +1,6 @@
 import { deflateSync, Inflate, strFromU8, strToU8 } from 'fflate'
 import { newId } from './ids'
+import { polygonFromWalls, wallPoseNeedsShare } from './polygon'
 import { layoutWallGeometry } from './rooms'
 import { MAX_PROJECT_ROOMS, migrateLayoutToProject } from './project'
 import type { Finish, HouseProject, Island, IslandRotation, Layout, Opening, PlacedItem, RoomPresetId, TrimItem, Wall, WallRole } from './types'
@@ -48,8 +49,10 @@ interface WireItemExtras {
   h?: 'L' | 'R'
   l?: string
 }
-type WireOpening = [0 | 1, number, number, number, number]
-type WireWall = [string, number, WallRole, WireItem[], WireOpening[]]
+type WireDoorSwing = 'is' | 'ie' | 'os' | 'oe'
+type WireOpening = [0 | 1, number, number, number, number] | [0 | 1, number, number, number, number, WireDoorSwing]
+type WireWallPose = [number, number, number, number, number, number]
+type WireWall = [string, number, WallRole, WireItem[], WireOpening[]] | [string, number, WallRole, WireItem[], WireOpening[], WireWallPose]
 type WireIsland =
   | [string, number, number, number, number, WireItem[], 0 | 1]
   | [string, number, number, number, number, WireItem[], 0 | 1, IslandRotation]
@@ -141,15 +144,38 @@ function unpackItem(raw: unknown): PlacedItem | null {
   return item
 }
 
+function packOpeningSwing(opening: Opening): WireDoorSwing | null {
+  if (opening.kind !== 'door' || (opening.swing !== 'in' && opening.swing !== 'out')) return null
+  const hingeEnd = opening.hinge === 'end'
+  if (opening.swing === 'in') return hingeEnd ? 'ie' : 'is'
+  return hingeEnd ? 'oe' : 'os'
+}
+
+function unpackOpeningSwing(code: unknown): Pick<Opening, 'swing' | 'hinge'> | null {
+  if (code === 'is') return { swing: 'in', hinge: 'start' }
+  if (code === 'ie') return { swing: 'in', hinge: 'end' }
+  if (code === 'os') return { swing: 'out', hinge: 'start' }
+  if (code === 'oe') return { swing: 'out', hinge: 'end' }
+  return null
+}
+
 function packOpening(opening: Opening): WireOpening {
-  return [opening.kind === 'door' ? 1 : 0, opening.offsetIn, opening.widthIn, opening.heightIn, opening.sillIn]
+  const base: [0 | 1, number, number, number, number] = [
+    opening.kind === 'door' ? 1 : 0,
+    opening.offsetIn,
+    opening.widthIn,
+    opening.heightIn,
+    opening.sillIn,
+  ]
+  const swing = packOpeningSwing(opening)
+  return swing ? [...base, swing] : base
 }
 
 function unpackOpening(raw: unknown): Opening | null {
   if (!Array.isArray(raw) || raw.length < 5) return null
-  const [kind, offsetIn, widthIn, heightIn, sillIn] = raw
+  const [kind, offsetIn, widthIn, heightIn, sillIn, swingRaw] = raw
   if ((kind !== 0 && kind !== 1) || ![offsetIn, widthIn, heightIn, sillIn].every((n) => typeof n === 'number')) return null
-  return {
+  const opening: Opening = {
     id: newId('open'),
     kind: kind === 1 ? 'door' : 'window',
     offsetIn,
@@ -157,6 +183,19 @@ function unpackOpening(raw: unknown): Opening | null {
     heightIn,
     sillIn,
   }
+  const swing = unpackOpeningSwing(swingRaw)
+  if (swing) {
+    opening.swing = swing.swing
+    opening.hinge = swing.hinge
+  }
+  return opening
+}
+
+function unpackWallPose(raw: unknown): WireWallPose | null {
+  if (!Array.isArray(raw) || raw.length < 6) return null
+  const pose = raw.slice(0, 6)
+  if (!pose.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
+  return pose as WireWallPose
 }
 
 function packTrim(item: TrimItem): WireTrim {
@@ -188,13 +227,17 @@ function packLayout(layout: Layout): WireLayout {
       layout.room.upperHeightIn,
       layout.room.toeKickIn,
     ],
-    w: layout.walls.map((wall) => [
-      wall.name,
-      wall.lengthIn,
-      wall.role,
-      wall.items.map(packItem),
-      wall.openings.map(packOpening),
-    ]),
+    w: layout.walls.map((wall) => {
+      const row: WireWall = [
+        wall.name,
+        wall.lengthIn,
+        wall.role,
+        wall.items.map(packItem),
+        wall.openings.map(packOpening),
+      ]
+      if (!wallPoseNeedsShare(wall, layout)) return row
+      return [...row, [wall.originX, wall.originY, wall.dirX, wall.dirY, wall.inwardX, wall.inwardY]]
+    }),
     s: layout.island
       ? layout.island.rotationDeg === 90 || layout.island.rotationDeg === 180 || layout.island.rotationDeg === 270
         ? [
@@ -302,9 +345,10 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
   }
 
   const walls: Wall[] = []
+  let preserveFreePoses = false
   for (const row of wire.w) {
     if (!Array.isArray(row) || row.length < 5) return null
-    const [name, lengthIn, role, itemsRaw, openingsRaw] = row
+    const [name, lengthIn, role, itemsRaw, openingsRaw, poseRaw] = row
     if (typeof name !== 'string' || typeof lengthIn !== 'number' || typeof role !== 'string') return null
     if (!Array.isArray(itemsRaw) || !Array.isArray(openingsRaw)) return null
     const items: PlacedItem[] = []
@@ -319,17 +363,19 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
       if (!opening) return null
       openings.push(opening)
     }
+    const pose = unpackWallPose(poseRaw)
+    if (pose) preserveFreePoses = true
     walls.push({
       id: newId('wall'),
       name,
       lengthIn,
       role: role as WallRole,
-      originX: 0,
-      originY: 0,
-      dirX: 1,
-      dirY: 0,
-      inwardX: 0,
-      inwardY: 1,
+      originX: pose ? pose[0] : 0,
+      originY: pose ? pose[1] : 0,
+      dirX: pose ? pose[2] : 1,
+      dirY: pose ? pose[3] : 0,
+      inwardX: pose ? pose[4] : 0,
+      inwardY: pose ? pose[5] : 1,
       items,
       openings,
     })
@@ -355,7 +401,8 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
     if (rotationRaw === 90 || rotationRaw === 180 || rotationRaw === 270) island.rotationDeg = rotationRaw
   }
 
-  const geo = layoutWallGeometry(walls, island)
+  const geo = layoutWallGeometry(walls, island, { preserveFreePoses })
+  const polygon = polygonFromWalls(geo.walls)
   if (island && geo.island) {
     geo.island = {
       ...geo.island,
@@ -391,6 +438,7 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
     walls: geo.walls,
     island: geo.island,
     ...(trim.length > 0 ? { trim } : {}),
+    ...(polygon ? { polygon } : {}),
   }
 }
 

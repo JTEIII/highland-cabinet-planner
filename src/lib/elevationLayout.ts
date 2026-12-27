@@ -18,9 +18,9 @@ export function elevationViewSize(lengthIn: number, ceilingHeightIn: number): { 
  * West and south walls do this; north and east do not. Stored offsetIn is unchanged.
  */
 export function elevationMirrored(
-  wall: Pick<Wall, 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+  wall: Pick<Wall, 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role' | 'id'>>,
 ): boolean {
-  if (wall.role === 'free') return false
+  if (wall.id === 'island') return false
   const viewX = -wall.inwardX
   const viewY = -wall.inwardY
   const leftX = viewY
@@ -30,7 +30,7 @@ export function elevationMirrored(
 
 /** Left edge of an item on the elevation, in wall inches from the drawing's left. */
 export function elevationVisualX(
-  wall: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+  wall: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role' | 'id'>>,
   offsetIn: number,
   widthIn: number,
 ): number {
@@ -41,7 +41,7 @@ export function elevationVisualX(
 export function elevationOffsetFromSvgX(
   svgX: number,
   widthIn: number,
-  wall?: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+  wall?: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role' | 'id'>>,
 ): number {
   const fromLeft = svgX - ELEVATION_PAD_X - widthIn / 2
   if (!wall || !elevationMirrored(wall)) return fromLeft
@@ -65,7 +65,7 @@ export function elevationOffsetFromClient(
   svgWidth: number,
   viewBox: Pick<ZoomBounds, 'x' | 'w'>,
   widthIn: number,
-  wall?: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role'>>,
+  wall?: Pick<Wall, 'lengthIn' | 'dirX' | 'dirY' | 'inwardX' | 'inwardY'> & Partial<Pick<Wall, 'role' | 'id'>>,
 ): number {
   return elevationOffsetFromSvgX(elevationSvgXFromClient(clientX, svgLeft, svgWidth, viewBox), widthIn, wall)
 }

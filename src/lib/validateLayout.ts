@@ -1,6 +1,7 @@
 import { APPLIANCE_CODES, BATH_FIXTURE_CODES, CATALOG_SKU_COUNT, HIGHLAND_CATALOG, getSku } from './catalog'
 import { isTrimCatalogSku, MAX_TRIM_ITEMS, MAX_TRIM_NOTE_CHARS, MAX_TRIM_QTY } from './trimCatalog'
-import { FINISHES, type Finish, type HouseProject, type Island, type Layout, type Opening, type PlacedItem, type RoomPresetId, type TrimItem, type UpperHeight, type Wall } from './types'
+import { polygonValidationError } from './polygon'
+import { FINISHES, type Finish, type HouseProject, type Island, type Layout, type Opening, type PlanVertex, type PlacedItem, type RoomPresetId, type TrimItem, type UpperHeight, type Wall } from './types'
 import { MAX_PROJECT_ROOMS } from './project'
 
 export const MAX_SHARE_TEXT_CHARS = 120
@@ -166,6 +167,12 @@ function validateOpening(raw: unknown, path: string, wallLength: number | null, 
   if (raw.kind !== 'window' && raw.kind !== 'door') {
     issues.push(issue('INVALID_SCHEMA', `Opening at ${path} must be a window or door`, `${path}.kind`))
   }
+  if (raw.swing !== undefined && raw.swing !== 'none' && raw.swing !== 'in' && raw.swing !== 'out') {
+    issues.push(issue('INVALID_SCHEMA', `Opening at ${path} has an invalid door swing`, `${path}.swing`))
+  }
+  if (raw.hinge !== undefined && raw.hinge !== 'start' && raw.hinge !== 'end') {
+    issues.push(issue('INVALID_SCHEMA', `Opening at ${path} has an invalid door hinge`, `${path}.hinge`))
+  }
   if (!isFiniteNumber(raw.offsetIn) || raw.offsetIn < 0) {
     issues.push(issue('INVALID_DIMENSIONS', 'Opening offset must be zero or a positive number', `${path}.offsetIn`))
   }
@@ -183,7 +190,7 @@ function validateOpening(raw: unknown, path: string, wallLength: number | null, 
   return raw as unknown as Opening
 }
 
-function validateWall(raw: unknown, path: string, issues: LayoutIssue[]): Wall | null {
+function validateWall(raw: unknown, path: string, issues: LayoutIssue[], minLengthIn: number): Wall | null {
   if (!isRecord(raw)) {
     issues.push(issue('INVALID_SCHEMA', `Wall at ${path} must be an object`, path))
     return null
@@ -193,8 +200,8 @@ function validateWall(raw: unknown, path: string, issues: LayoutIssue[]): Wall |
     issues.push(issue('INVALID_SCHEMA', `Wall at ${path} is missing a name`, `${path}.name`))
   }
   const lengthOk = checkPositive(raw.lengthIn, `${path}.lengthIn`, issues, 'Wall length')
-  if (lengthOk && ((raw.lengthIn as number) < 12 || (raw.lengthIn as number) > 600)) {
-    issues.push(issue('INVALID_DIMENSIONS', 'Wall length must be between 12 and 600 inches', `${path}.lengthIn`))
+  if (lengthOk && ((raw.lengthIn as number) < minLengthIn || (raw.lengthIn as number) > 600)) {
+    issues.push(issue('INVALID_DIMENSIONS', `Wall length must be between ${minLengthIn} and 600 inches`, `${path}.lengthIn`))
   }
   if (typeof raw.role !== 'string' || !WALL_ROLES.has(raw.role)) {
     issues.push(issue('INVALID_SCHEMA', `Wall at ${path} has an invalid role`, `${path}.role`))
@@ -323,12 +330,31 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
     issues.push(issue('INVALID_SCHEMA', 'Layout preset is invalid', 'preset'))
   }
   validateRoom(input.room, issues)
+  let polygon: PlanVertex[] | undefined
+  if (input.polygon !== undefined) {
+    if (!Array.isArray(input.polygon)) {
+      issues.push(issue('INVALID_SCHEMA', 'Layout polygon must be an array of corners', 'polygon'))
+    } else {
+      const vertices: PlanVertex[] = []
+      input.polygon.forEach((vertex, index) => {
+        if (!isRecord(vertex) || !isFiniteNumber(vertex.x) || !isFiniteNumber(vertex.y)) {
+          issues.push(issue('INVALID_DIMENSIONS', `Polygon corner ${index + 1} must have finite x and y`, `polygon[${index}]`))
+          return
+        }
+        vertices.push({ x: vertex.x, y: vertex.y })
+      })
+      const polygonError = vertices.length === input.polygon.length ? polygonValidationError(vertices) : 'Layout polygon is invalid'
+      if (polygonError) issues.push(issue('INVALID_DIMENSIONS', polygonError, 'polygon'))
+      else polygon = vertices
+    }
+  }
+  const minWallLength = polygon ? 3 : 12
   if (!Array.isArray(input.walls) || input.walls.length === 0) {
     issues.push(issue('INVALID_SCHEMA', 'Layout must include at least one wall', 'walls'))
   } else if (input.walls.length > 12) {
     issues.push(issue('INVALID_SCHEMA', 'Layout cannot include more than 12 walls', 'walls'))
   } else {
-    input.walls.forEach((wall, index) => validateWall(wall, `walls[${index}]`, issues))
+    input.walls.forEach((wall, index) => validateWall(wall, `walls[${index}]`, issues, minWallLength))
   }
   const itemCount = countPlacedItems(input)
   const openingCount = countOpenings(input)
@@ -360,6 +386,7 @@ export function validateLayout(input: unknown): ValidateLayoutResult {
       walls: input.walls as Wall[],
       island: (input.island as Island | null) ?? null,
       ...(trim && trim.length > 0 ? { trim } : {}),
+      ...(polygon ? { polygon } : {}),
     },
   }
 }
