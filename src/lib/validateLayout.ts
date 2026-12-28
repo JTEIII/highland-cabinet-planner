@@ -138,6 +138,12 @@ function validateItem(raw: unknown, path: string, issues: LayoutIssue[]): Placed
   if (raw.label !== undefined && typeof raw.label !== 'string') {
     issues.push(issue('INVALID_SCHEMA', `Item at ${path} has an invalid label`, `${path}.label`))
   }
+  if (raw.endPanelLeft !== undefined && typeof raw.endPanelLeft !== 'boolean') {
+    issues.push(issue('INVALID_SCHEMA', `Item at ${path} has an invalid left end panel flag`, `${path}.endPanelLeft`))
+  }
+  if (raw.endPanelRight !== undefined && typeof raw.endPanelRight !== 'boolean') {
+    issues.push(issue('INVALID_SCHEMA', `Item at ${path} has an invalid right end panel flag`, `${path}.endPanelRight`))
+  }
 
   if (skuOk && widthOk) {
     const sku = raw.sku as string
@@ -237,6 +243,9 @@ function validateIsland(raw: unknown, issues: LayoutIssue[]): Island | null {
   checkPositive(raw.depthIn, 'island.depthIn', issues, 'Island depth')
   if (raw.rotationDeg !== undefined && raw.rotationDeg !== 0 && raw.rotationDeg !== 90 && raw.rotationDeg !== 180 && raw.rotationDeg !== 270) {
     issues.push(issue('INVALID_SCHEMA', 'Island rotation must be 0, 90, 180, or 270 degrees', 'island.rotationDeg'))
+  }
+  if (raw.backPanel !== undefined && typeof raw.backPanel !== 'boolean') {
+    issues.push(issue('INVALID_SCHEMA', 'Island back panel must be true or false', 'island.backPanel'))
   }
   if (!Array.isArray(raw.items)) issues.push(issue('INVALID_SCHEMA', 'Island is missing items', 'island.items'))
   else raw.items.forEach((item, index) => validateItem(item, `island.items[${index}]`, issues))

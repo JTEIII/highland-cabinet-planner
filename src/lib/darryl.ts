@@ -472,7 +472,9 @@ export function darrylSchemaNotes(): Record<string, unknown> {
     polygon: 'Optional ordered corners [{ x, y }, ...] or [[x, y], ...] in inches. 3 to 12 vertices, clockwise or counter-clockwise. wallsFromPolygon computes origin, length, direction, and inward normals so cabinets face into the room.',
     walls: 'Each wall may use role north/west/east/south/free. Custom walls may set originX, originY, dirX, dirY, inwardX, inwardY, or start: [x, y] and end: [x, y]. Closed free-wall loops keep those poses instead of stacking as strips.',
     openings: 'Door openings accept swing: none | in | out and hinge: start | end (left/right aliases). Compact share codes are is, ie, os, oe. Omit swing for cased openings and older layouts.',
-    share: 'Wire walls append [originX, originY, dirX, dirY, inwardX, inwardY] only for custom polygon or angled walls. Wire openings append is|ie|os|oe only when a door swings.',
+    endPanels: 'Placed wall and island cabinets accept optional endPanelLeft and endPanelRight booleans. Left is the cabinet start edge (smaller offset); right is the end edge (offset + width). Omit false flags.',
+    backPanel: 'Islands accept optional backPanel: true for a finished back panel on the edge opposite the cabinet fronts. Omit the flag when there is no back panel.',
+    share: 'Wire walls append [originX, originY, dirX, dirY, inwardX, inwardY] only for custom polygon or angled walls. Wire openings append is|ie|os|oe only when a door swings. Item extras use el/er only when an end panel is on. Island tuples append rotation and 1 only when needed, including backPanel.',
   }
 }
 
@@ -487,7 +489,11 @@ export function darrylSchemaExample(): Layout {
     walls: sample.walls.map((wall, wallIndex) => ({
       ...wall,
       id: `wall-${wallIndex + 1}`,
-      items: wall.items.map((item, itemIndex) => ({ ...item, id: `item-${wallIndex + 1}-${itemIndex + 1}` })),
+      items: wall.items.map((item, itemIndex) => ({
+        ...item,
+        id: `item-${wallIndex + 1}-${itemIndex + 1}`,
+        ...(wallIndex === 0 && itemIndex === 0 ? { endPanelLeft: true, endPanelRight: true } : {}),
+      })),
       openings: wall.openings.map((opening, openingIndex) => ({ ...opening, id: `open-${wallIndex + 1}-${openingIndex + 1}` })),
     })),
     room: { ...DEFAULT_ROOM, ...sample.room },
@@ -499,6 +505,7 @@ export function darrylSchemaExample(): Layout {
       widthIn: 84,
       depthIn: 36,
       rotationDeg: 90,
+      backPanel: true,
       items: [],
     },
   }

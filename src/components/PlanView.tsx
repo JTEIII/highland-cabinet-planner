@@ -1,5 +1,6 @@
 import { useState, type PointerEvent } from 'react'
 import { BathFixturePlan } from './BathFixtureGraphics'
+import { PlanBackPanelMark, PlanEndPanelMark } from './PanelMarks'
 import { FillerCallout, FillerHatchPattern } from './FillerGraphics'
 import { useFillerHatchId } from './useFillerHatchId'
 import { useSvgZoom } from './useSvgZoom'
@@ -34,6 +35,7 @@ import { formatInches } from '../lib/inches'
 import { isSinkSku } from '../lib/geometry'
 import { fitBoxLabel } from '../lib/labels'
 import { islandItemFill, isPlanFiller, planItemLabelText } from '../lib/planLabels'
+import { islandBackPanelMark, islandEndPanelMarks, wallEndPanelMarks } from '../lib/panelMarks'
 import {
   FILLER_STROKE,
   clampPlanFillerBadgeAlongWall,
@@ -205,6 +207,9 @@ export function PlanView({
         {isSinkSku(item) && (
           <ellipse cx={cx} cy={cy + 2} rx={Math.min(8, item.widthIn / 4)} ry={5} fill="none" stroke="#1d6f9f" strokeWidth={0.7} />
         )}
+        {wallEndPanelMarks(wall, item).map((mark) => (
+          <PlanEndPanelMark key={`${item.id}-${mark.side}`} mark={mark} crewBw={crewBw} />
+        ))}
       </g>
     )
   }
@@ -387,8 +392,12 @@ export function PlanView({
         const box = islandPlanBox(island)
         const rotation = islandRotation(island)
         const vertical = rotation === 90 || rotation === 270
-        const labelX = rotation === 90 ? box.x + box.w - 5 : rotation === 270 ? box.x + 5 : box.x + box.w / 2
-        const labelY = rotation === 180 ? box.y + box.h - 4 : rotation === 0 ? box.y + 6 : box.y + box.h * 0.78
+        const labelX = island.backPanel
+          ? (rotation === 90 || rotation === 270 ? box.x + box.w / 2 : box.x + box.w - 16)
+          : (rotation === 90 ? box.x + box.w - 5 : rotation === 270 ? box.x + 5 : box.x + box.w / 2)
+        const labelY = island.backPanel
+          ? (rotation === 90 || rotation === 270 ? box.y + 16 : box.y + box.h / 2)
+          : (rotation === 180 ? box.y + box.h - 4 : rotation === 0 ? box.y + 6 : box.y + box.h * 0.78)
         return (
         <g
           onClick={() => onSelectWall('island')}
@@ -458,9 +467,16 @@ export function PlanView({
                     strokeWidth={0.7}
                   />
                 )}
+                {islandEndPanelMarks(island, item).map((mark) => (
+                  <PlanEndPanelMark key={`${item.id}-${mark.side}`} mark={mark} crewBw={crewBw} />
+                ))}
               </g>
             )
           })}
+          {(() => {
+            const back = islandBackPanelMark(island)
+            return back ? <PlanBackPanelMark mark={back} crewBw={crewBw} /> : null
+          })()}
           <text
             x={labelX}
             y={labelY}

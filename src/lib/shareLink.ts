@@ -48,6 +48,8 @@ interface WireItemExtras {
   k?: string
   h?: 'L' | 'R'
   l?: string
+  el?: 1
+  er?: 1
 }
 type WireDoorSwing = 'is' | 'ie' | 'os' | 'oe'
 type WireOpening = [0 | 1, number, number, number, number] | [0 | 1, number, number, number, number, WireDoorSwing]
@@ -56,6 +58,7 @@ type WireWall = [string, number, WallRole, WireItem[], WireOpening[]] | [string,
 type WireIsland =
   | [string, number, number, number, number, WireItem[], 0 | 1]
   | [string, number, number, number, number, WireItem[], 0 | 1, IslandRotation]
+  | [string, number, number, number, number, WireItem[], 0 | 1, IslandRotation, 1]
 type WireTrim = [string, number, Finish] | [string, number, Finish, string]
 interface WireLayout {
   v: 1
@@ -114,6 +117,8 @@ function packItem(item: PlacedItem): WireItem {
   if (item.stockSku) extras.k = item.stockSku
   if (item.hand) extras.h = item.hand
   if (item.label) extras.l = item.label
+  if (item.endPanelLeft) extras.el = 1
+  if (item.endPanelRight) extras.er = 1
   if (Object.keys(extras).length === 0) {
     return [item.sku, run, item.offsetIn, item.widthIn, item.heightIn, item.depthIn]
   }
@@ -140,6 +145,8 @@ function unpackItem(raw: unknown): PlacedItem | null {
     if (typeof extra.k === 'string') item.stockSku = extra.k
     if (extra.h === 'L' || extra.h === 'R') item.hand = extra.h
     if (typeof extra.l === 'string') item.label = extra.l
+    if (extra.el === 1) item.endPanelLeft = true
+    if (extra.er === 1) item.endPanelRight = true
   }
   return item
 }
@@ -211,6 +218,23 @@ function unpackTrim(raw: unknown): TrimItem | null {
   return item
 }
 
+function packIsland(island: Island): WireIsland {
+  const base: [string, number, number, number, number, WireItem[], 0 | 1] = [
+    island.name,
+    island.xIn,
+    island.yIn,
+    island.widthIn,
+    island.depthIn,
+    island.items.map(packItem),
+    island.enabled ? 1 : 0,
+  ]
+  const rotation: IslandRotation =
+    island.rotationDeg === 90 || island.rotationDeg === 180 || island.rotationDeg === 270 ? island.rotationDeg : 0
+  if (island.backPanel) return [...base, rotation, 1]
+  if (rotation !== 0) return [...base, rotation]
+  return base
+}
+
 function packLayout(layout: Layout): WireLayout {
   const packed: WireLayout = {
     v: 1,
@@ -238,28 +262,7 @@ function packLayout(layout: Layout): WireLayout {
       if (!wallPoseNeedsShare(wall, layout)) return row
       return [...row, [wall.originX, wall.originY, wall.dirX, wall.dirY, wall.inwardX, wall.inwardY]]
     }),
-    s: layout.island
-      ? layout.island.rotationDeg === 90 || layout.island.rotationDeg === 180 || layout.island.rotationDeg === 270
-        ? [
-            layout.island.name,
-            layout.island.xIn,
-            layout.island.yIn,
-            layout.island.widthIn,
-            layout.island.depthIn,
-            layout.island.items.map(packItem),
-            layout.island.enabled ? 1 : 0,
-            layout.island.rotationDeg,
-          ]
-        : [
-            layout.island.name,
-            layout.island.xIn,
-            layout.island.yIn,
-            layout.island.widthIn,
-            layout.island.depthIn,
-            layout.island.items.map(packItem),
-            layout.island.enabled ? 1 : 0,
-          ]
-      : null,
+    s: layout.island ? packIsland(layout.island) : null,
   }
   if (layout.upperFinish && layout.upperFinish !== layout.finish) packed.u = layout.upperFinish
   if (layout.trim && layout.trim.length > 0) packed.t = layout.trim.map(packTrim)
@@ -384,13 +387,18 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
   let island: Island | null = null
   if (wire.s != null) {
     if (!Array.isArray(wire.s) || wire.s.length < 7) return null
-    const [name, xIn, yIn, widthIn, depthIn, itemsRaw, enabled, rotationRaw] = wire.s
-    if (typeof name !== 'string' || ![xIn, yIn, widthIn, depthIn].every((n) => typeof n === 'number')) return null
+    const [name, xRaw, yRaw, widthRaw, depthRaw, itemsRaw, enabled, rotationRaw, backPanelRaw] = wire.s as unknown[]
+    if (typeof name !== 'string' || ![xRaw, yRaw, widthRaw, depthRaw].every((n) => typeof n === 'number')) return null
+    const xIn = xRaw as number
+    const yIn = yRaw as number
+    const widthIn = widthRaw as number
+    const depthIn = depthRaw as number
     if (![xIn, yIn].every((n) => Number.isFinite(n) && n >= 0 && n <= 2000)) {
       return { error: { code: 'INVALID_DIMENSIONS', message: 'Island x and y must be between 0 and 2000 inches' } }
     }
     if (!Array.isArray(itemsRaw) || (enabled !== 0 && enabled !== 1)) return null
     if (wire.s.length >= 8 && rotationRaw !== 0 && rotationRaw !== 90 && rotationRaw !== 180 && rotationRaw !== 270) return null
+    if (wire.s.length >= 9 && backPanelRaw !== 0 && backPanelRaw !== 1) return null
     const items: PlacedItem[] = []
     for (const itemRaw of itemsRaw) {
       const item = unpackItem(itemRaw)
@@ -399,6 +407,7 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
     }
     island = { enabled: enabled === 1, name, xIn, yIn, widthIn, depthIn, items }
     if (rotationRaw === 90 || rotationRaw === 180 || rotationRaw === 270) island.rotationDeg = rotationRaw
+    if (backPanelRaw === 1) island.backPanel = true
   }
 
   const geo = layoutWallGeometry(walls, island, { preserveFreePoses })
@@ -409,6 +418,7 @@ function unpackLayout(raw: unknown): Layout | { error: ShareLinkError } | null {
       xIn: island.xIn,
       yIn: island.yIn,
       ...(island.rotationDeg ? { rotationDeg: island.rotationDeg } : {}),
+      ...(island.backPanel ? { backPanel: true } : {}),
     }
   }
   const trim: TrimItem[] = []

@@ -18,6 +18,9 @@ export default defineConfig({
     baseURL: `${previewOrigin}${appBase}`,
     browserName: 'chromium',
     headless: true,
+    launchOptions: {
+      args: ['--disable-lcd-text', '--font-render-hinting=none'],
+    },
     trace: 'retain-on-failure',
   },
   projects: [

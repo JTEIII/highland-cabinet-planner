@@ -183,4 +183,85 @@ test.describe('Highland cabinet planner', () => {
 
     expect(errors, errors.join('\n')).toEqual([])
   })
+
+  test('marks DEP end panels and island BACK PNL on plan, elevation, share links, and crew printouts', async ({ page }) => {
+    const errors = watchPageErrors(page)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await openPlanner(page)
+    await page.getByRole('button', { name: 'Island', exact: true }).click()
+    await expect(page.getByTestId('back-panel')).toBeVisible()
+    await page.getByTestId('back-panel').check()
+
+    await goToStep(page, 'Cabinets & Fillers')
+    await placeSku(page, 'Base', 'B24')
+    await page.locator('[data-testid="plan-svg-lower"] [data-sku="B24"]').first().click()
+    await page.getByTestId('end-panel-left').check()
+    await page.getByTestId('end-panel-right').check()
+    await expect(page.locator('[data-testid="plan-svg-lower"] .dep-mark')).toHaveCount(2)
+    await expect(page.locator('[data-testid="plan-svg-lower"]').getByText('DEP')).toHaveCount(2)
+    await expect(page.locator('[data-testid="elev-svg"] .dep-mark')).toHaveCount(2)
+    await expect(page.locator('[data-testid="elev-svg"]').getByText('DEP')).toHaveCount(2)
+    await expect(page.locator('[data-testid="plan-svg-lower"]').getByText('BACK PNL')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Island', exact: true }).click()
+    await placeSku(page, 'Base', 'B24')
+    await page.locator('[data-testid="plan-svg-lower"] [data-sku="B24"]').nth(1).click()
+    await page.getByTestId('end-panel-left').check()
+    await page.getByTestId('end-panel-right').check()
+    await expect(page.locator('[data-testid="plan-svg-lower"] .dep-mark')).toHaveCount(4)
+    await expect(page.locator('[data-testid="elev-svg"] .dep-mark')).toHaveCount(2)
+    await expect(page.getByRole('heading', { name: 'Island Elevation · BACK PNL' })).toBeVisible()
+    await expect(page.locator('[data-testid="elev-svg"]').getByText('BACK PNL')).toBeVisible()
+
+    await goToStep(page, 'Crew Sheet')
+    await page.getByTestId('copy-link').click()
+    const copied = await page.evaluate(async () => {
+      try {
+        return await navigator.clipboard.readText()
+      } catch {
+        return ''
+      }
+    })
+    const fallback = page.getByTestId('share-fallback')
+    const shareUrl = copied.includes('#layout=v2.')
+      ? copied
+      : ((await fallback.textContent()) ?? '')
+    expect(shareUrl).toContain('#layout=v2.')
+
+    await page.goto(shareUrl)
+    await expect(page.getByTestId('step-3')).toBeVisible()
+    await expect(page.locator('[data-testid="plan-svg-lower"] .dep-mark')).toHaveCount(4)
+    await expect(page.locator('[data-testid="plan-svg-lower"]').getByText('BACK PNL')).toBeVisible()
+    await expect(page.locator('[data-testid="elev-svg"] .dep-mark')).toHaveCount(2)
+
+    await goToStep(page, 'Crew Sheet')
+    await page.getByLabel('Crew B&W Printout').check()
+    await page.emulateMedia({ media: 'print' })
+    const printSheet = page.locator('.print-sheet.crew-bw')
+    await expect(printSheet).toBeVisible()
+    await expect(printSheet.locator('.dep-mark').first()).toBeVisible()
+    await expect(printSheet.getByText('BACK PNL').first()).toBeVisible()
+    await expect(printSheet.getByText('DEP').first()).toBeVisible()
+
+    const shot = await printSheet.screenshot()
+    const colored = await page.evaluate(async (bytes) => {
+      const blob = new Blob([new Uint8Array(bytes)], { type: 'image/png' })
+      const bitmap = await createImageBitmap(blob)
+      const canvas = document.createElement('canvas')
+      canvas.width = bitmap.width
+      canvas.height = bitmap.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return -1
+      ctx.drawImage(bitmap, 0, 0)
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      let count = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] !== data[i + 1] || data[i + 1] !== data[i + 2]) count += 1
+      }
+      return count
+    }, [...shot])
+    expect(colored).toBe(0)
+
+    expect(errors, errors.join('\n')).toEqual([])
+  })
 })

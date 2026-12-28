@@ -196,6 +196,14 @@ h1 { font-size: 1.45rem; }
   border-radius: 8px;
   background: #fff;
 }
+.field input[type="checkbox"] {
+  width: 1.15rem;
+  min-width: 1.15rem;
+  min-height: 1.15rem;
+  padding: 0;
+  justify-self: start;
+  accent-color: var(--ink);
+}
 .mathbar { display: grid; gap: 8px; font-variant-numeric: tabular-nums; font-weight: 650; }
 .mathbar .over { color: var(--bad); }
 .views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
@@ -500,8 +508,11 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; }
     stroke: #000 !important;
     stroke-opacity: 1 !important;
   }
-  .print-sheet.crew-bw svg text {
+  .print-sheet.crew-bw svg text,
+  .print-sheet.crew-bw svg .svg-label.warn,
+  .print-sheet.crew-bw .warn {
     fill: #000 !important;
+    color: #000 !important;
     stroke: none !important;
   }
   .print-sheet.crew-bw .filler-callout rect {

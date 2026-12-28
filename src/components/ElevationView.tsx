@@ -1,6 +1,7 @@
 import { useState, type PointerEvent } from 'react'
 import { BathFixtureElevation } from './BathFixtureGraphics'
 import { CabinetFaceElevation } from './CabinetFaceElevation'
+import { ElevationBackPanelBadge, ElevationEndPanelMark } from './PanelMarks'
 import { FillerCallout, FillerHatchPattern } from './FillerGraphics'
 import { useFillerHatchId } from './useFillerHatchId'
 import { useSvgZoom } from './useSvgZoom'
@@ -9,6 +10,7 @@ import { formatViewBox } from '../lib/zoom'
 import { cabinetFaceHeightIn, cabinetFacePalette, isCabinetFaceSku } from '../lib/cabinetFaces'
 import { getSku, isBathFixtureSku } from '../lib/catalog'
 import { elevationBoxes, hoodClearance, hoodSideGaps, isRangeHoodSku, openingRect } from '../lib/geometry'
+import { elevationDepTag, elevationEndPanelSides } from '../lib/panelMarks'
 import {
   dimensionTicks,
   ELEVATION_PAD_X,
@@ -171,6 +173,9 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
         <FillerHatchPattern id={fillerHatchId} crewBw={crewBw} />
       </defs>
       <rect x={0} y={0} width={width} height={height} fill={crewBw ? '#ffffff' : '#f7f4ee'} />
+      {wall.id === 'island' && layout.island?.backPanel && (
+        <ElevationBackPanelBadge x={padX} y={2.2} crewBw={crewBw} />
+      )}
       <rect x={padX} y={padY} width={wall.lengthIn} height={room.ceilingHeightIn} fill="#ffffff" stroke={crewBw ? '#000000' : '#1b3a4b'} strokeWidth={0.6} />
       <line x1={padX} y1={floorY} x2={padX + wall.lengthIn} y2={floorY} stroke="#1b3a4b" strokeWidth={1.2} />
       {showFullKitchenBands && (
@@ -429,6 +434,37 @@ export function ElevationView({ layout, wall, selected, onSelectItem, ghost = nu
                     >
                       {widthText}
                     </text>
+                  )}
+                </>
+              )
+            })()}
+            {(() => {
+              const sides = elevationEndPanelSides(wall, box.item)
+              if (!sides.left && !sides.right) return null
+              const leftX = padX + box.x
+              const rightX = padX + box.x + box.w
+              const topY = padY + box.y
+              return (
+                <>
+                  {sides.left && (
+                    <ElevationEndPanelMark
+                      x={leftX}
+                      y={topY}
+                      h={box.h}
+                      side="left"
+                      tag={elevationDepTag(leftX, topY, box.w, width, 'left')}
+                      crewBw={crewBw}
+                    />
+                  )}
+                  {sides.right && (
+                    <ElevationEndPanelMark
+                      x={rightX}
+                      y={topY}
+                      h={box.h}
+                      side="right"
+                      tag={elevationDepTag(rightX, topY, box.w, width, 'right')}
+                      crewBw={crewBw}
+                    />
                   )}
                 </>
               )

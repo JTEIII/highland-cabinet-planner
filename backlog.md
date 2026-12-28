@@ -16,4 +16,4 @@ None.
 
 ## Done
 
-None.
+- `HIGH-6` (Done · feature): Mark exposed end panels (`DEP`) on wall and island cabinets and island back panels (`PNL`) on the overhead plan and elevation, including Crew B&W printouts, `#layout=v2.` share links, and Darryl CLI encode/decode.

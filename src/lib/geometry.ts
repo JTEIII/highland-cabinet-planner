@@ -1,5 +1,6 @@
 import { getSku } from './catalog'
 import { addInches, snapInches, subInches } from './inches'
+import { panelMarkPoints } from './panelMarks'
 import { layoutPolygonVertices } from './polygon'
 import { upperBottomIn, upperTopIn } from './rooms'
 import type {
@@ -499,6 +500,7 @@ export function planBounds(layout: Layout): PlanRect {
     push(box.x, box.y)
     push(box.x + box.w, box.y + box.h)
   }
+  for (const point of panelMarkPoints(layout)) push(point.x, point.y)
   if (xs.length === 0) return { x: 0, y: 0, w: 120, h: 96 }
   const minX = Math.min(...xs) - 36
   const minY = Math.min(...ys) - 36

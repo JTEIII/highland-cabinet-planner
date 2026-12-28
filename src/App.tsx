@@ -39,6 +39,8 @@ import {
   placeStandardFiller,
   removeOpening,
   setCustomFillerWidth,
+  setIslandBackPanel,
+  setItemEndPanel,
   setItemOffset,
   switchUpperHeight,
   updateOpening,
@@ -1192,6 +1194,15 @@ export default function App() {
                   <button type="button" onClick={() => patch(rotateIsland(layout))}>Rotate 90°</button>
                   <span className="muted">{islandOrientationLabel(layout.island)}</span>
                 </div>
+                <label className="field">
+                  <span>Back panel — PNL</span>
+                  <input
+                    type="checkbox"
+                    data-testid="back-panel"
+                    checked={Boolean(layout.island.backPanel)}
+                    onChange={(event) => patch(setIslandBackPanel(layout, event.target.checked))}
+                  />
+                </label>
               </>
             )}
           </div>
@@ -1394,7 +1405,7 @@ export default function App() {
               {activeWall && (
                 <ElevationView
                   key={`elev-${activeWall.id}-${viewEpoch}`}
-                  title="Wall Elevation"
+                  title={islandSelected && layout.island?.backPanel ? 'Island Elevation · BACK PNL' : islandSelected ? 'Island Elevation' : 'Wall Elevation'}
                   zoomable
                   layout={layout}
                   wall={activeWall}
@@ -1419,6 +1430,24 @@ export default function App() {
               {(selectedItem.stockSku || selectedItem.sku.startsWith('CUT-')) && (
                 <InchField label="Filler width" value={selectedItem.cutWidthIn ?? selectedItem.widthIn} min={0.5} max={6} live onChange={(v) => patch(setCustomFillerWidth(layout, hostId, selectedItem.id, v))} />
               )}
+              <label className="field">
+                <span>End panel (left) — DEP</span>
+                <input
+                  type="checkbox"
+                  data-testid="end-panel-left"
+                  checked={Boolean(selectedItem.endPanelLeft)}
+                  onChange={(event) => patch(setItemEndPanel(layout, hostId, selectedItem.id, 'left', event.target.checked))}
+                />
+              </label>
+              <label className="field">
+                <span>End panel (right) — DEP</span>
+                <input
+                  type="checkbox"
+                  data-testid="end-panel-right"
+                  checked={Boolean(selectedItem.endPanelRight)}
+                  onChange={(event) => patch(setItemEndPanel(layout, hostId, selectedItem.id, 'right', event.target.checked))}
+                />
+              </label>
               <button type="button" onClick={() => { patch(deleteItem(layout, hostId, selectedItem.id)); setSelected(null) }}>Delete</button>
             </div>
           )}
@@ -1562,7 +1591,7 @@ export default function App() {
                 <PlanView layout={room} selected={null} selectedWallId="" onSelectWall={() => undefined} onSelectItem={() => undefined} zoomable={false} layer="upper" crewBw={crewBw} />
               </div>
             )}
-            {printElevationWalls(room.walls, skipEmptyElevations).map((w, wallIndex, printedWalls) => (
+            {printElevationWalls(room.walls, skipEmptyElevations).map((w) => (
               <div key={w.id} className="print-diagram">
                 <h2>{room.name} · {w.name} Elevation</h2>
                 <ElevationView layout={room} wall={w} selected={null} onSelectItem={() => undefined} zoomable={false} crewBw={crewBw} />
@@ -1570,11 +1599,15 @@ export default function App() {
                   {w.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}
                   {w.openings.length > 0 ? ` · ${w.openings.map((op) => `${op.kind} ${formatInches(op.widthIn)} @ ${formatInches(op.offsetIn)}`).join(' · ')}` : ''}
                 </p>
-                {wallIndex === printedWalls.length - 1 && room.island?.enabled && (
-                  <p className="print-caption">Island {formatInches(room.island.widthIn)} × {formatInches(room.island.depthIn)} · {islandOrientationLabel(room.island)}: {room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
-                )}
               </div>
             ))}
+            {room.island?.enabled && (
+              <div className="print-diagram">
+                <h2>{room.name} · Island Elevation{room.island.backPanel ? ' · BACK PNL' : ''}</h2>
+                <ElevationView layout={room} wall={islandAsWall(room.island)} selected={null} onSelectItem={() => undefined} zoomable={false} crewBw={crewBw} />
+                <p className="print-caption">Island {formatInches(room.island.widthIn)} × {formatInches(room.island.depthIn)} · {islandOrientationLabel(room.island)}{room.island.backPanel ? ' · BACK PNL' : ''}: {room.island.items.map((item) => `${item.sku} @ ${formatInches(item.offsetIn)}`).join(' · ') || 'No cabinets'}</p>
+              </div>
+            )}
           </div>
           )
         })}

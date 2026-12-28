@@ -95,6 +95,10 @@ export interface PlacedItem {
   stockSku?: string
   hand?: 'L' | 'R'
   label?: string
+  /** Exposed end panel on the cabinet start edge (smaller offset). Omitted means none. */
+  endPanelLeft?: boolean
+  /** Exposed end panel on the cabinet end edge (offset + width). Omitted means none. */
+  endPanelRight?: boolean
 }
 
 export type DoorSwing = 'none' | 'in' | 'out'
@@ -145,6 +149,8 @@ export interface Island {
   items: PlacedItem[]
   /** Plan orientation. Omitted means 0° so older layouts stay valid. */
   rotationDeg?: IslandRotation
+  /** Finished island back panel on the edge opposite the cabinet fronts. Omitted means none. */
+  backPanel?: boolean
 }
 
 export interface RoomSettings {

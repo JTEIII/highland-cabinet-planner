@@ -212,6 +212,33 @@ export function moveItem(layout: Layout, wallId: string, itemId: string, deltaIn
   })
 }
 
+export function setItemEndPanel(
+  layout: Layout,
+  wallId: string,
+  itemId: string,
+  side: 'left' | 'right',
+  enabled: boolean,
+): Layout {
+  return mapHostItems(layout, wallId, (item) => {
+    if (item.id !== itemId) return item
+    const next = { ...item }
+    if (side === 'left') {
+      if (enabled) next.endPanelLeft = true
+      else delete next.endPanelLeft
+    } else if (enabled) next.endPanelRight = true
+    else delete next.endPanelRight
+    return next
+  })
+}
+
+export function setIslandBackPanel(layout: Layout, enabled: boolean): Layout {
+  if (!layout.island) return layout
+  const island = { ...layout.island }
+  if (enabled) island.backPanel = true
+  else delete island.backPanel
+  return { ...layout, island }
+}
+
 export function setItemOffset(layout: Layout, wallId: string, itemId: string, offsetIn: number): Layout {
   return mapHostItems(layout, wallId, (item, lengthIn) => {
     if (item.id !== itemId) return item
