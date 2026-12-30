@@ -65,6 +65,23 @@ describe('round 17 cabinet face layouts', () => {
     expect(cabinetFaceLayout('FD1242', 12, 42)).toBeNull()
   })
 
+  it('draws zero faces for every Accessory category, including Wall - Accessory wine glass racks', () => {
+    const accessories = HIGHLAND_CATALOG.filter((item) => item.category.includes('Accessory'))
+    expect(accessories.map((item) => item.code)).toEqual(expect.arrayContaining(['30GR', '36GR']))
+    expect(accessories.length).toBeGreaterThan(2)
+    for (const item of accessories) {
+      expect(item.hasDoorFace).toBe(false)
+      expect(isCabinetFaceSku(item.code)).toBe(false)
+      expect(cabinetFaceLayout(item.code, item.widthIn ?? 12, item.heightIn ?? 12)).toBeNull()
+    }
+    expect(getSku('30GR')?.hasDoorFace).toBe(false)
+    expect(getSku('36GR')?.hasDoorFace).toBe(false)
+    expect(getSku('W3042')?.hasDoorFace).toBe(true)
+    expect(getSku('B24')?.hasDoorFace).toBe(true)
+    expect(isCabinetFaceSku('W3042')).toBe(true)
+    expect(isCabinetFaceSku('B24')).toBe(true)
+  })
+
   it('maps the key Highland face structures exactly', () => {
     expect(countFaceKinds(layoutFor('VSD4821D'))).toMatchObject({ drawer: 6, 'false-front': 1, door: 2 })
     expect(countFaceKinds(layoutFor('VSD6021DD'))).toMatchObject({ drawer: 3, 'false-front': 2, door: 4 })

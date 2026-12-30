@@ -168,7 +168,7 @@ export function buildProjectOrder(project: HouseProject): ProjectBomRow[] {
   return rowsFromMap(map)
 }
 
-export interface ReviewLine {
+interface ReviewLine {
   portalSku: string
   catalogSku: string
   qty: number

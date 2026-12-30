@@ -5,6 +5,7 @@ import { PlanView } from './components/PlanView'
 import { Step4Order } from './components/Step4Order'
 import { applianceBom, bathFixtureBom, buildBom, buildProjectBom } from './lib/bom'
 import { finishCode, upperFinishOf } from './lib/finishes'
+import { isCabinetFaceSku } from './lib/cabinetFaces'
 import { skuDimsLabel } from './lib/catalog'
 import { collectWarnings } from './lib/collisions'
 import { applyDefaultWallFillers, FRIDGE_BAY_SPACE_MESSAGE, fridgeBayCanPlace, placeFridgeBay } from './lib/defaultFillers'
@@ -25,6 +26,7 @@ import { POLYGON_STARTERS, polygonValidationError, snapPolygonVertices } from '.
 import { elevationOffsetFromSvgX } from './lib/elevationLayout'
 import { planPrintOrientation, printElevationWalls } from './lib/printLayout'
 import { formatInches, parseInches } from './lib/inches'
+import { svgPoint } from './lib/svgPoint'
 import { formatRunReadout } from './lib/readout'
 import {
   addOpening,
@@ -242,16 +244,6 @@ function bootFromHash(): LinkBoot {
     linkBanner: decoded.project.name,
     previousProject: previous,
   })
-}
-
-function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number): { x: number; y: number } | null {
-  const ctm = svg.getScreenCTM()
-  if (!ctm) return null
-  const pt = svg.createSVGPoint()
-  pt.x = clientX
-  pt.y = clientY
-  const mapped = pt.matrixTransform(ctm.inverse())
-  return { x: mapped.x, y: mapped.y }
 }
 
 function hitSvg(svg: SVGSVGElement | null, clientX: number, clientY: number): boolean {
@@ -1430,24 +1422,28 @@ export default function App() {
               {(selectedItem.stockSku || selectedItem.sku.startsWith('CUT-')) && (
                 <InchField label="Filler width" value={selectedItem.cutWidthIn ?? selectedItem.widthIn} min={0.5} max={6} live onChange={(v) => patch(setCustomFillerWidth(layout, hostId, selectedItem.id, v))} />
               )}
-              <label className="field">
-                <span>End panel (left) — DEP</span>
-                <input
-                  type="checkbox"
-                  data-testid="end-panel-left"
-                  checked={Boolean(selectedItem.endPanelLeft)}
-                  onChange={(event) => patch(setItemEndPanel(layout, hostId, selectedItem.id, 'left', event.target.checked))}
-                />
-              </label>
-              <label className="field">
-                <span>End panel (right) — DEP</span>
-                <input
-                  type="checkbox"
-                  data-testid="end-panel-right"
-                  checked={Boolean(selectedItem.endPanelRight)}
-                  onChange={(event) => patch(setItemEndPanel(layout, hostId, selectedItem.id, 'right', event.target.checked))}
-                />
-              </label>
+              {isCabinetFaceSku(selectedItem.sku) && (
+                <>
+                  <label className="field">
+                    <span>End panel (left) — DEP</span>
+                    <input
+                      type="checkbox"
+                      data-testid="end-panel-left"
+                      checked={Boolean(selectedItem.endPanelLeft)}
+                      onChange={(event) => patch(setItemEndPanel(layout, hostId, selectedItem.id, 'left', event.target.checked))}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>End panel (right) — DEP</span>
+                    <input
+                      type="checkbox"
+                      data-testid="end-panel-right"
+                      checked={Boolean(selectedItem.endPanelRight)}
+                      onChange={(event) => patch(setItemEndPanel(layout, hostId, selectedItem.id, 'right', event.target.checked))}
+                    />
+                  </label>
+                </>
+              )}
               <button type="button" onClick={() => { patch(deleteItem(layout, hostId, selectedItem.id)); setSelected(null) }}>Delete</button>
             </div>
           )}

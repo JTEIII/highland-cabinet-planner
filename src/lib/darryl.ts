@@ -4,6 +4,7 @@ import { collectWarnings } from './collisions'
 import { newId } from './ids'
 import { dropClosingVertex, polygonValidationError, wallsFormClosedLoop, wallsFromPolygon } from './polygon'
 import { activeRoom, migrateLayoutToProject } from './project'
+import { isRecord } from './records'
 import { DEFAULT_ROOM, layoutWallGeometry } from './rooms'
 import { createSampleLShape } from './sample'
 import {
@@ -16,14 +17,14 @@ import {
 import type { DoorHinge, DoorSwing, HouseProject, Island, Layout, LayoutWarning, PlanVertex, Wall } from './types'
 import { layoutSkuCodes, validateLayout, validateProject, type LayoutIssue } from './validateLayout'
 
-export interface DarrylWallSummary {
+interface DarrylWallSummary {
   name: string
   lengthIn: number
   itemCount: number
   openingCount: number
 }
 
-export interface DarrylRoomSummary {
+interface DarrylRoomSummary {
   id: string
   name: string
   finish: string
@@ -32,7 +33,7 @@ export interface DarrylRoomSummary {
   wallSummary: DarrylWallSummary[]
 }
 
-export interface DarrylEncodeSuccess {
+interface DarrylEncodeSuccess {
   ok: true
   url: string
   urlLength: number
@@ -46,7 +47,7 @@ export interface DarrylEncodeSuccess {
   rooms?: DarrylRoomSummary[]
 }
 
-export interface DarrylDecodeSuccess {
+interface DarrylDecodeSuccess {
   ok: true
   projectName: string
   roomType: string
@@ -63,7 +64,7 @@ export interface DarrylDecodeSuccess {
   rooms?: DarrylRoomSummary[]
 }
 
-export interface DarrylFailure {
+interface DarrylFailure {
   ok: false
   error: string
   details?: string[]
@@ -130,10 +131,6 @@ function roomTypeOf(layout: Layout): string {
   if (layout.preset === 'bar-area') return 'bar'
   if (layout.preset === 'custom') return 'custom'
   return 'kitchen'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function looksLikeProject(input: unknown): boolean {
@@ -310,7 +307,7 @@ export function normalizeDarrylLayout(input: unknown): unknown {
   }
 }
 
-export function normalizeDarrylInput(input: unknown): unknown {
+function normalizeDarrylInput(input: unknown): unknown {
   if (!isRecord(input)) return input
   if (looksLikeProject(input)) {
     const rooms = Array.isArray(input.rooms) ? input.rooms.map((room) => normalizeDarrylLayout(room)) : []

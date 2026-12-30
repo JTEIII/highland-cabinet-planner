@@ -1,4 +1,5 @@
 import { getSku } from './catalog'
+import { dist } from './distance'
 import { addInches, snapInches, subInches } from './inches'
 import { panelMarkPoints } from './panelMarks'
 import { layoutPolygonVertices } from './polygon'
@@ -37,10 +38,6 @@ export interface Footprint {
   points: { x: number; y: number }[]
   depthIn: number
   dashed: boolean
-}
-
-function dist(ax: number, ay: number, bx: number, by: number): number {
-  return Math.hypot(ax - bx, ay - by)
 }
 
 export function wallEndPoint(wall: Wall, end: 'start' | 'end'): { x: number; y: number } {
@@ -766,7 +763,7 @@ export function elevationBoxes(wall: Wall, room: RoomSettings): ElevationBox[] {
   return boxes
 }
 
-export function snapQuarterInch(value: number): number {
+function snapQuarterInch(value: number): number {
   return Math.round(value * 4) / 4
 }
 

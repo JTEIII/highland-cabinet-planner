@@ -16,8 +16,6 @@ export const APPLIANCE_CODES = [
 
 export const BATH_FIXTURE_CODES = ['TOILET', 'TUB60', 'TUB30', 'SHOWER36', 'SHOWER60'] as const
 
-export type BathFixtureCode = (typeof BATH_FIXTURE_CODES)[number]
-
 const BATH_FIXTURE_SET = new Set<string>(BATH_FIXTURE_CODES)
 
 const APPLIANCE_RECORDS: CatalogRecord[] = [
@@ -224,7 +222,7 @@ function isCornerCategory(category: string, code: string): boolean {
 }
 
 /** How far a corner unit occupies along the adjacent wall. */
-export function cornerAlongAdjacent(code: string, category: string, widthIn: number | null): number | null {
+function cornerAlongAdjacent(code: string, category: string, widthIn: number | null): number | null {
   if (!isCornerCategory(category, code) || widthIn == null) return null
   if (code.startsWith('BLS')) return widthIn
   if (code.startsWith('BBC')) return 24
@@ -236,17 +234,30 @@ export function cornerAlongAdjacent(code: string, category: string, widthIn: num
   return widthIn
 }
 
+function hasDoorFaceFor(
+  category: string,
+  flags: { isFiller: boolean; isPanel: boolean; isAppliance: boolean; isSynthetic: boolean },
+): boolean {
+  if (flags.isSynthetic || flags.isFiller || flags.isPanel || flags.isAppliance) return false
+  if (category.includes('Accessory')) return false
+  return /^(Wall|Base|Tall|Vanity)/.test(category)
+}
+
 function decorate(record: CatalogRecord, synthetic: boolean): CatalogItem {
   const category = record.category
+  const isFiller = category.startsWith('Filler') || record.code === 'DWR3'
+  const isPanel = category.startsWith('Panel') || category.startsWith('False Door') || category.startsWith('Moulding')
+  const isAppliance = category === 'Appliance'
   return {
     ...record,
     pickerTab: pickerTabFor(category, record.code),
     placement: placementFor(category, record.code),
     isCorner: isCornerCategory(category, record.code),
-    isFiller: category.startsWith('Filler') || record.code === 'DWR3',
-    isPanel: category.startsWith('Panel') || category.startsWith('False Door') || category.startsWith('Moulding'),
-    isAppliance: category === 'Appliance',
+    isFiller,
+    isPanel,
+    isAppliance,
     isSynthetic: synthetic,
+    hasDoorFace: hasDoorFaceFor(category, { isFiller, isPanel, isAppliance, isSynthetic: synthetic }),
     cornerAlongAdjacentIn: cornerAlongAdjacent(record.code, category, record.widthIn),
   }
 }
@@ -254,7 +265,7 @@ function decorate(record: CatalogRecord, synthetic: boolean): CatalogItem {
 export const HIGHLAND_CATALOG: CatalogItem[] = CATALOG_RECORDS.map((r) => decorate(r, false))
 export const APPLIANCE_CATALOG: CatalogItem[] = APPLIANCE_RECORDS.map((r) => decorate(r, true))
 export const BATH_FIXTURE_CATALOG: CatalogItem[] = BATH_FIXTURE_RECORDS.map((r) => decorate(r, true))
-export const ALL_PLACEABLE: CatalogItem[] = [...HIGHLAND_CATALOG, ...APPLIANCE_CATALOG, ...BATH_FIXTURE_CATALOG]
+const ALL_PLACEABLE: CatalogItem[] = [...HIGHLAND_CATALOG, ...APPLIANCE_CATALOG, ...BATH_FIXTURE_CATALOG]
 
 export function isBathFixtureSku(code: string): boolean {
   return BATH_FIXTURE_SET.has(code)
@@ -265,12 +276,6 @@ const BY_CODE = new Map(ALL_PLACEABLE.map((item) => [item.code, item]))
 export function getSku(code: string): CatalogItem | undefined {
   if (code.startsWith('CUT-')) return BY_CODE.get(code.slice(4))
   return BY_CODE.get(code)
-}
-
-export function requireSku(code: string): CatalogItem {
-  const item = BY_CODE.get(code)
-  if (!item) throw new Error(`Unknown SKU: ${code}`)
-  return item
 }
 
 export function searchCatalog(query: string, tab: PickerTab | 'All'): CatalogItem[] {
@@ -298,12 +303,6 @@ export function defaultRunFor(item: CatalogItem): 'lower' | 'upper' {
   return 'lower'
 }
 
-export function occupiesRun(item: CatalogItem, run: 'lower' | 'upper'): boolean {
-  if (item.placement === 'both') return true
-  if (item.placement === 'none') return false
-  return item.placement === run
-}
-
 const STANDARD_WALL_HEIGHTS = new Set([30, 36, 42])
 
 /** Remap only full-height wall cabinets. Bridge, fridge-wall, and appliance SKUs stay as ordered. */
@@ -317,11 +316,4 @@ export function remapWallSkuHeight(code: string, upperHeight: 30 | 36 | 42): str
   const remapped = getSku(next)
   if (next !== code && remapped && remapped.heightIn === upperHeight) return next
   return code
-}
-
-export function isBridgeOrFridgeWall(code: string): boolean {
-  const item = getSku(code)
-  if (!item) return false
-  if (item.category === 'Wall - Refrigerator') return true
-  return item.placement === 'upper' && item.heightIn != null && item.heightIn < 30
 }

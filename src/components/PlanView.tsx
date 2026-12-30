@@ -35,7 +35,7 @@ import { formatInches } from '../lib/inches'
 import { isSinkSku } from '../lib/geometry'
 import { fitBoxLabel } from '../lib/labels'
 import { islandItemFill, isPlanFiller, planItemLabelText } from '../lib/planLabels'
-import { islandBackPanelMark, islandEndPanelMarks, wallEndPanelMarks } from '../lib/panelMarks'
+import { islandBackPanelMark, islandEndPanelMarks, islandTitleAnchor, wallEndPanelMarks } from '../lib/panelMarks'
 import {
   FILLER_STROKE,
   clampPlanFillerBadgeAlongWall,
@@ -392,12 +392,9 @@ export function PlanView({
         const box = islandPlanBox(island)
         const rotation = islandRotation(island)
         const vertical = rotation === 90 || rotation === 270
-        const labelX = island.backPanel
-          ? (rotation === 90 || rotation === 270 ? box.x + box.w / 2 : box.x + box.w - 16)
-          : (rotation === 90 ? box.x + box.w - 5 : rotation === 270 ? box.x + 5 : box.x + box.w / 2)
-        const labelY = island.backPanel
-          ? (rotation === 90 || rotation === 270 ? box.y + 16 : box.y + box.h / 2)
-          : (rotation === 180 ? box.y + box.h - 4 : rotation === 0 ? box.y + 6 : box.y + box.h * 0.78)
+        const title = islandTitleAnchor(island)
+        const labelX = title.x
+        const labelY = title.y
         return (
         <g
           onClick={() => onSelectWall('island')}
@@ -474,7 +471,7 @@ export function PlanView({
             )
           })}
           {(() => {
-            const back = islandBackPanelMark(island)
+            const back = islandBackPanelMark(island, layout)
             return back ? <PlanBackPanelMark mark={back} crewBw={crewBw} /> : null
           })()}
           <text
@@ -486,7 +483,7 @@ export function PlanView({
             fontSize={4.2}
             transform={vertical ? `rotate(-90 ${labelX} ${labelY})` : undefined}
           >
-            Island {formatInches(island.widthIn)} × {formatInches(island.depthIn)}
+            {title.text}
           </text>
         </g>
         )

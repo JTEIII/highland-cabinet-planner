@@ -6,16 +6,8 @@ import { clamp, snapInches } from './inches'
 import { applyUpperHeight } from './rooms'
 import type { Layout, Opening, PlacedItem, RunKind, UpperHeight, Wall } from './types'
 
-export function updateWall(layout: Layout, wallId: string, patch: (wall: Wall) => Wall): Layout {
+function updateWall(layout: Layout, wallId: string, patch: (wall: Wall) => Wall): Layout {
   return { ...layout, walls: layout.walls.map((w) => (w.id === wallId ? patch(w) : w)) }
-}
-
-export function findItem(layout: Layout, wallId: string, itemId: string): { wall: Wall | null; item: PlacedItem | null } {
-  if (wallId === 'island' && layout.island) {
-    return { wall: null, item: layout.island.items.find((i) => i.id === itemId) ?? null }
-  }
-  const wall = layout.walls.find((w) => w.id === wallId) ?? null
-  return { wall, item: wall?.items.find((i) => i.id === itemId) ?? null }
 }
 
 function dimsForSku(sku: string, layout: Layout): { widthIn: number; heightIn: number; depthIn: number; run: RunKind } {
@@ -262,38 +254,6 @@ export function setCustomFillerWidth(layout: Layout, wallId: string, itemId: str
       label: spec.label,
     }
   })
-}
-
-export function swapItemSku(layout: Layout, wallId: string, itemId: string, sku: string): Layout {
-  const catalog = getSku(sku)
-  if (!catalog) return layout
-  return mapHostItems(layout, wallId, (item) => {
-    if (item.id !== itemId) return item
-    const dims = dimsForSku(sku, layout)
-    return {
-      ...item,
-      sku,
-      widthIn: dims.widthIn,
-      heightIn: dims.heightIn,
-      depthIn: dims.depthIn,
-      run: catalog.placement === 'both' ? item.run : dims.run,
-      stockSku: undefined,
-      cutWidthIn: undefined,
-      label: undefined,
-    }
-  })
-}
-
-export function duplicateItem(layout: Layout, wallId: string, itemId: string): Layout {
-  const wall = layout.walls.find((w) => w.id === wallId)
-  const item = wall?.items.find((i) => i.id === itemId)
-  if (!wall || !item) return layout
-  const copy: PlacedItem = {
-    ...item,
-    id: newId('item'),
-    offsetIn: firstGapOffset(layout, wall, item.run, item.widthIn),
-  }
-  return updateWall(layout, wallId, (w) => ({ ...w, items: [...w.items, copy] }))
 }
 
 export function deleteItem(layout: Layout, wallId: string, itemId: string): Layout {

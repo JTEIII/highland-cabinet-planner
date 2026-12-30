@@ -61,7 +61,7 @@ function defaultIsland(): Island {
   }
 }
 
-export function seedsForPreset(preset: RoomPresetId): { walls: WallSeed[]; island: boolean; room?: Partial<RoomSettings> } {
+function seedsForPreset(preset: RoomPresetId): { walls: WallSeed[]; island: boolean; room?: Partial<RoomSettings> } {
   switch (preset) {
     case 'single-wall':
       return { walls: [{ name: 'Wall A', lengthIn: 120, role: 'north' }], island: false }
@@ -120,7 +120,7 @@ export function seedsForPreset(preset: RoomPresetId): { walls: WallSeed[]; islan
   }
 }
 
-export function hasFourCardinalWalls(walls: Wall[]): boolean {
+function hasFourCardinalWalls(walls: Wall[]): boolean {
   const roles = new Set(walls.map((wall) => wall.role))
   return roles.has('north') && roles.has('south') && roles.has('east') && roles.has('west')
 }
@@ -265,24 +265,6 @@ export function setWallLength(layout: Layout, wallId: string, lengthIn: number):
   )
   const geo = layoutWallGeometry(walls, layout.island, { preserveFreePoses: Boolean(layout.polygon) })
   return { ...layout, walls: geo.walls, island: geo.island }
-}
-
-export function addCustomWall(layout: Layout, name = `Wall ${String.fromCharCode(65 + layout.walls.length)}`): Layout {
-  const wall = wallFromSeed({ name, lengthIn: 96, role: 'free' })
-  const walls = [...layout.walls, wall]
-  const geo = layoutWallGeometry(walls, layout.island)
-  const next = { ...layout, preset: 'custom' as const, walls: geo.walls, island: geo.island }
-  delete next.polygon
-  return next
-}
-
-export function removeWall(layout: Layout, wallId: string): Layout {
-  if (layout.walls.length <= 1) return layout
-  const walls = layout.walls.filter((w) => w.id !== wallId)
-  const geo = layoutWallGeometry(walls, layout.island)
-  const next = { ...layout, preset: 'custom' as const, walls: geo.walls, island: geo.island }
-  delete next.polygon
-  return next
 }
 
 export function setLayoutPolygon(layout: Layout, vertices: PlanVertex[]): Layout {

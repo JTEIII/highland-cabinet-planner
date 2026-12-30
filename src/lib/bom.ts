@@ -17,7 +17,7 @@ function fillerNote(item: PlacedItem, wallName: string): string | null {
   return null
 }
 
-export function isHighlandOrderRow(row: BomRow): boolean {
+function isHighlandOrderRow(row: BomRow): boolean {
   const catalog = getSku(row.sku)
   return Boolean(catalog && !catalog.isSynthetic)
 }
@@ -134,7 +134,7 @@ export function projectBomToCsv(rows: ProjectBomRow[]): string {
   return lines.join('\n')
 }
 
-export function projectBomToTsv(rows: ProjectBomRow[]): string {
+function projectBomToTsv(rows: ProjectBomRow[]): string {
   const lines = [ORDER_TSV_HEADER.join('\t')]
   for (const row of rows) {
     lines.push(

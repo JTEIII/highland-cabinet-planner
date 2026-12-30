@@ -7,20 +7,20 @@ import type { Finish, HouseProject, Island, IslandRotation, Layout, Opening, Pla
 import { MAX_TRIM_ITEMS } from './trimCatalog'
 import { validateLayout, validateProject, type LayoutIssue } from './validateLayout'
 
-export const SHARE_LAYOUT_VERSION = 'v1'
-export const SHARE_PROJECT_VERSION = 'v2'
+const SHARE_LAYOUT_VERSION = 'v1'
+const SHARE_PROJECT_VERSION = 'v2'
 export const DEFAULT_SHARE_BASE_URL = 'https://jteiii.github.io/highland-cabinet-planner/'
 export const MAX_SHARE_TOKEN_CHARS = 16_384
 export const MAX_SHARE_INFLATED_BYTES = 131_072
-export const MAX_SHARE_WALLS = 12
-export const MAX_SHARE_ITEMS = 200
-export const MAX_SHARE_OPENINGS = 40
-export const MAX_SHARE_TRIM = MAX_TRIM_ITEMS
-export const MAX_SHARE_ROOMS = MAX_PROJECT_ROOMS
-export const MAX_PROJECT_SHARE_TOKEN_CHARS = 65_536
-export const MAX_PROJECT_SHARE_INFLATED_BYTES = 524_288
+const MAX_SHARE_WALLS = 12
+const MAX_SHARE_ITEMS = 200
+const MAX_SHARE_OPENINGS = 40
+const MAX_SHARE_TRIM = MAX_TRIM_ITEMS
+const MAX_SHARE_ROOMS = MAX_PROJECT_ROOMS
+const MAX_PROJECT_SHARE_TOKEN_CHARS = 65_536
+const MAX_PROJECT_SHARE_INFLATED_BYTES = 524_288
 
-export interface ShareLinkError {
+interface ShareLinkError {
   code:
     | 'MALFORMED'
     | 'UNSUPPORTED_VERSION'

@@ -1,12 +1,12 @@
 {
   "name": "highland-cabinet-layout",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
+    "lint": "oxlint && knip",
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -26,6 +26,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.3.0",
+    "knip": "^6.59.0",
     "oxlint": "^1.97.0",
     "tsx": "^4.23.16",
     "typescript": "~7.0.2",

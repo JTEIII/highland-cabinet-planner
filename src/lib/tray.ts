@@ -9,7 +9,7 @@ function isWallTrayItem(item: CatalogItem): boolean {
 }
 
 /** Default Wall/Uppers tray: selected height, matching corners, plus bridge and fridge uppers. */
-export function matchesDefaultWallHeight(item: CatalogItem, upperHeightIn: UpperHeight): boolean {
+function matchesDefaultWallHeight(item: CatalogItem, upperHeightIn: UpperHeight): boolean {
   if (item.pickerTab === 'Fridge Wall' || item.category === 'Wall - Refrigerator') return true
   if (item.heightIn != null && item.heightIn < 30) return true
   if (item.heightIn == null) return true

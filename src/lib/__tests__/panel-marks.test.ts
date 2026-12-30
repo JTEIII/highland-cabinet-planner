@@ -5,19 +5,22 @@ import { join } from 'node:path'
 import { inflateSync, strFromU8 } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { darrylSchemaExample, decodeDarrylLayout, encodeDarrylLayout } from '../darryl'
-import { islandItemPlanRect, islandPlanBox, planBounds } from '../geometry'
+import { computeWalkways, islandItemPlanRect, islandPlanBox, planBounds } from '../geometry'
 import { placeSku, placeSkuOnIsland, setIslandBackPanel, setItemEndPanel } from '../layout'
 import {
+  backPanelLabelBox,
   elevationDepTag,
   elevationEndPanelSides,
   islandBackPanelMark,
   islandEndPanelMarks,
+  islandPlanObstacleBoxes,
   panelMarkPoints,
+  planLabelBoxesOverlap,
   wallEndPanelMarks,
 } from '../panelMarks'
 import { applyPolygonToLayout, POLYGON_STARTERS } from '../polygon'
 import { migrateLayoutToProject } from '../project'
-import { createLayoutFromPreset, rotateIsland, setIslandPosition, setIslandSize, toggleIsland } from '../rooms'
+import { createLayoutFromPreset, rotateIsland, setIslandPosition, setIslandSize, setWallLength, toggleIsland } from '../rooms'
 import { createSampleLShape } from '../sample'
 import {
   decodeLayoutFromUrlOrToken,
@@ -306,18 +309,22 @@ describe('end panel and back panel geometry', () => {
         expect(left.x2).toBeCloseTo(rect.x, 5)
         expect(right.x1).toBeCloseTo(rect.x + rect.w, 5)
       }
-      const back = islandBackPanelMark(island)
+      const back = islandBackPanelMark(island, layout)
       expect(back).toBeTruthy()
       const box = islandPlanBox(island)
       if (rotation === 0) {
         expect(back!.y1).toBeCloseTo(box.y, 5)
         expect(back!.y2).toBeCloseTo(box.y, 5)
+        expect(back!.labelY).toBeLessThan(box.y)
       } else if (rotation === 90) {
         expect(back!.x1).toBeCloseTo(box.x + box.w, 5)
+        expect(back!.labelX).toBeGreaterThan(box.x + box.w)
       } else if (rotation === 180) {
         expect(back!.y1).toBeCloseTo(box.y + box.h, 5)
+        expect(back!.labelY).toBeGreaterThan(box.y + box.h)
       } else {
         expect(back!.x1).toBeCloseTo(box.x, 5)
+        expect(back!.labelX).toBeLessThan(box.x)
       }
       const bounds = planBounds(layout)
       for (const point of panelMarkPoints(layout)) {
@@ -352,4 +359,123 @@ describe('end panel and back panel geometry', () => {
     expect(rightTag.x).toBeGreaterThanOrEqual(18)
     expect(rightTag.x + rightTag.w).toBeLessThanOrEqual(42)
   })
+
+  it('loads stray DEP flags on appliances, fixtures, and fillers without drawing them', () => {
+    let layout = createLayoutFromPreset('single-wall', 'Stray panel flags')
+    layout = placeSku(layout, layout.walls[0].id, 'RANGE30', 'lower', 12)
+    layout = placeSku(layout, layout.walls[0].id, 'WF342', 'upper', 0)
+    const wall = layout.walls[0]
+    const range = wall.items.find((row) => row.sku === 'RANGE30')!
+    const filler = wall.items.find((row) => row.sku === 'WF342')!
+    const stray: Layout = {
+      ...layout,
+      walls: [{
+        ...wall,
+        items: wall.items.map((item) => (
+          item.id === range.id || item.id === filler.id
+            ? { ...item, endPanelLeft: true, endPanelRight: true }
+            : item
+        )),
+      }],
+    }
+    const checked = validateLayout(stray)
+    expect(checked.ok).toBe(true)
+    if (!checked.ok) return
+    const loadedWall = checked.layout.walls[0]
+    const loadedRange = loadedWall.items.find((row) => row.sku === 'RANGE30')!
+    const loadedFiller = loadedWall.items.find((row) => row.sku === 'WF342')!
+    expect(loadedRange.endPanelLeft).toBe(true)
+    expect(loadedFiller.endPanelRight).toBe(true)
+    expect(wallEndPanelMarks(loadedWall, loadedRange)).toEqual([])
+    expect(wallEndPanelMarks(loadedWall, loadedFiller)).toEqual([])
+    expect(elevationEndPanelSides(loadedWall, loadedRange)).toEqual({ left: false, right: false })
+    expect(elevationEndPanelSides(loadedWall, loadedFiller)).toEqual({ left: false, right: false })
+
+    const hash = encodeLayoutToHash(checked.layout)
+    const decoded = decodeLayoutFromUrlOrToken(hash)
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) return
+    const decodedRange = decoded.layout.walls[0].items.find((row) => row.sku === 'RANGE30')!
+    expect(decodedRange.endPanelLeft).toBe(true)
+    expect(wallEndPanelMarks(decoded.layout.walls[0], decodedRange)).toEqual([])
+  })
+})
+
+function fictionalNineFootIsland(): Layout {
+  let layout = createLayoutFromPreset('single-wall', 'Nine foot island kitchen')
+  layout = setWallLength(layout, layout.walls[0].id, 156)
+  layout = toggleIsland(layout, true)
+  layout = setIslandSize(layout, 108, 36)
+  layout = placeSkuOnIsland(layout, 'B42', 0)
+  layout = placeSkuOnIsland(layout, 'SB36', 42)
+  layout = placeSkuOnIsland(layout, 'B30', 78)
+  layout = setIslandBackPanel(layout, true)
+  if (layout.island?.items.map((item) => item.sku).join(',') !== 'B42,SB36,B30') {
+    throw new Error('nine-foot island cabinets did not place')
+  }
+  return layout
+}
+
+function fictionalMixedIsland(): Layout {
+  let layout = createLayoutFromPreset('single-wall', 'Mixed width island kitchen')
+  layout = toggleIsland(layout, true)
+  layout = setIslandSize(layout, 66, 36)
+  layout = placeSkuOnIsland(layout, 'B18', 0)
+  layout = placeSkuOnIsland(layout, 'B24', 18)
+  layout = placeSkuOnIsland(layout, 'B15', 42)
+  layout = setIslandBackPanel(layout, true)
+  if (layout.island?.items.map((item) => item.sku).join(',') !== 'B18,B24,B15') {
+    throw new Error('mixed-width island cabinets did not place')
+  }
+  return layout
+}
+
+function placeIslandForAisle(layout: Layout, rotation: IslandRotation): Layout {
+  let next = rotateIsland(layout, rotation)
+  const island = next.island!
+  const vertical = rotation === 90 || rotation === 270
+  const boxW = vertical ? island.depthIn : island.widthIn
+  // North-wall cabinet faces sit at 24". An 18" aisle puts the island back edge at 42".
+  const yIn = rotation === 0 ? 42 : rotation === 180 ? 42 + island.depthIn : 42
+  const xIn = Math.max(6, (next.walls[0].lengthIn - boxW) / 2)
+  next = setIslandPosition(next, xIn, yIn)
+  return next
+}
+
+describe('island BACK PNL label clearance', () => {
+  const cases: Array<{ name: string; build: () => Layout; expectAisle: string | null }> = [
+    { name: 'nine-foot island', build: fictionalNineFootIsland, expectAisle: '18" aisle' },
+    { name: 'mixed-width island', build: fictionalMixedIsland, expectAisle: null },
+  ]
+
+  for (const fixture of cases) {
+    it(`keeps BACK PNL off SKU, title, and aisle labels on a ${fixture.name} at every rotation`, () => {
+      for (const rotation of [0, 90, 180, 270] as IslandRotation[]) {
+        const layout = placeIslandForAisle(fixture.build(), rotation)
+        const island = layout.island!
+        const back = islandBackPanelMark(island, layout)
+        expect(back, `${fixture.name} ${rotation}`).toBeTruthy()
+        const label = backPanelLabelBox(back!.labelX, back!.labelY)
+        const box = islandPlanBox(island)
+        if (rotation === 0) expect(label.y + label.h).toBeLessThanOrEqual(box.y)
+        if (rotation === 90) expect(label.x).toBeGreaterThanOrEqual(box.x + box.w)
+        if (rotation === 180) expect(label.y).toBeGreaterThanOrEqual(box.y + box.h)
+        if (rotation === 270) expect(label.x + label.w).toBeLessThanOrEqual(box.x)
+
+        const obstacles = islandPlanObstacleBoxes(layout)
+        expect(obstacles.length).toBeGreaterThan(island.items.length)
+        for (const obstacle of obstacles) {
+          expect(
+            planLabelBoxesOverlap(label, obstacle),
+            `${fixture.name} ${rotation} BACK PNL overlaps ${obstacle.x.toFixed(1)},${obstacle.y.toFixed(1)}`,
+          ).toBe(false)
+        }
+
+        if (fixture.expectAisle && rotation === 0) {
+          const walks = computeWalkways(layout)
+          expect(walks.some((walk) => walk.clearanceIn === 18)).toBe(true)
+        }
+      }
+    })
+  }
 })

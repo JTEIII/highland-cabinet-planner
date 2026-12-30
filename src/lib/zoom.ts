@@ -1,3 +1,5 @@
+import { clamp } from './inches'
+
 export interface ZoomBounds {
   x: number
   y: number
@@ -11,20 +13,16 @@ export interface ZoomState {
   panY: number
 }
 
-export const MIN_ZOOM = 1
-export const MAX_ZOOM = 4
+const MIN_ZOOM = 1
+const MAX_ZOOM = 4
 export const DEFAULT_ZOOM: ZoomState = { scale: 1, panX: 0, panY: 0 }
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
-}
 
 export function clampScale(scale: number): number {
   if (!Number.isFinite(scale)) return MIN_ZOOM
   return clamp(scale, MIN_ZOOM, MAX_ZOOM)
 }
 
-export function clampZoomState(baseBounds: ZoomBounds, state: ZoomState): ZoomState {
+function clampZoomState(baseBounds: ZoomBounds, state: ZoomState): ZoomState {
   const scale = clampScale(state.scale)
   const vw = baseBounds.w / scale
   const vh = baseBounds.h / scale

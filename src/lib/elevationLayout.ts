@@ -4,7 +4,7 @@ import type { ZoomBounds } from './zoom'
 /** Horizontal padding that keeps end dimension labels inside the elevation viewBox. */
 export const ELEVATION_PAD_X = 18
 export const ELEVATION_PAD_Y = 12
-export const ELEVATION_DIM_BAND = 22
+const ELEVATION_DIM_BAND = 22
 
 export function elevationViewSize(lengthIn: number, ceilingHeightIn: number): { width: number; height: number } {
   return {
@@ -103,7 +103,7 @@ export function elevationTickShowsLabel(tick: number, lengthIn: number): boolean
 }
 
 /** Conservative SVG user-unit width for a dimension label such as 255.5". */
-export function elevationTickLabelWidth(label: string): number {
+function elevationTickLabelWidth(label: string): number {
   return label.length * 2.1
 }
 

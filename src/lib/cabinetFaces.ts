@@ -1,11 +1,11 @@
 import { getSku } from './catalog'
 
 export type FacePanelKind = 'door' | 'drawer' | 'false-front' | 'cutout' | 'open-shelf' | 'blind' | 'wine-grid'
-export type PullSide = 'left' | 'right' | 'center' | 'top'
-export type PullOrientation = 'vertical' | 'horizontal'
-export type FaceCue = 'diagonal' | 'bifold' | 'angled'
+type PullSide = 'left' | 'right' | 'center' | 'top'
+type PullOrientation = 'vertical' | 'horizontal'
+type FaceCue = 'diagonal' | 'bifold' | 'angled'
 
-export interface FacePull {
+interface FacePull {
   side: PullSide
   orientation: PullOrientation
 }
@@ -36,10 +36,7 @@ function normalizeSku(sku: string): string {
 
 /** True for real Highland cabinets that should show door/drawer faces. */
 export function isCabinetFaceSku(sku: string): boolean {
-  const item = getSku(normalizeSku(sku))
-  if (!item || item.isSynthetic || item.isFiller || item.isPanel || item.isAppliance) return false
-  if (item.category.startsWith('Accessory') || item.category.startsWith('Moulding')) return false
-  return /^(Wall|Base|Tall|Vanity)/.test(item.category)
+  return Boolean(getSku(normalizeSku(sku))?.hasDoorFace)
 }
 
 /** Floor-standing bases, vanities, and tall cabinets keep a toe-kick band under the face. */

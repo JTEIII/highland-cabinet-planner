@@ -17,8 +17,8 @@ export const STANDARD_FILLER_SKUS = [
   'REP3-96',
 ] as const
 
-export const CUSTOM_FILLER_MIN = 0.5
-export const CUSTOM_FILLER_MAX = 6
+const CUSTOM_FILLER_MIN = 0.5
+const CUSTOM_FILLER_MAX = 6
 
 export interface FillerSpec {
   sku: string
@@ -32,7 +32,7 @@ export interface FillerSpec {
   label: string
 }
 
-export function wallFillerSku(stockWidth: 3 | 6, upperHeight: UpperHeight): string {
+function wallFillerSku(stockWidth: 3 | 6, upperHeight: UpperHeight): string {
   return `WF${stockWidth}${upperHeight}`
 }
 
@@ -54,10 +54,6 @@ export function mapCutDownToStock(
   }
   if (cut <= 3) return { stockSku: 'WF330', stockWidthIn: 3 }
   return { stockSku: 'WF630', stockWidthIn: 6 }
-}
-
-export function isStandardFillerSku(sku: string): boolean {
-  return (STANDARD_FILLER_SKUS as readonly string[]).includes(sku)
 }
 
 export function standardFillerSpec(sku: string, run: RunKind, upperHeight: UpperHeight): FillerSpec | null {
@@ -132,11 +128,4 @@ export function fillerCapNotice(gapIn: number): string | null {
     return `Gap is ${gap}"; fillers stop at 6". Fill again or add a cabinet.`
   }
   return null
-}
-
-export function fillerCutNote(spec: FillerSpec, wallName: string, run: RunKind): string {
-  if (!spec.custom && spec.cutWidthIn === spec.stockWidthIn) {
-    return `${spec.stockSku} — ${wallName} ${run}`
-  }
-  return `${spec.stockSku} — cut to ${spec.cutWidthIn}" for ${wallName} ${run}`
 }

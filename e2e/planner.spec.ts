@@ -264,4 +264,32 @@ test.describe('Highland cabinet planner', () => {
 
     expect(errors, errors.join('\n')).toEqual([])
   })
+
+  test('skips door faces on 30GR and hides DEP controls on appliances and fillers', async ({ page }) => {
+    const errors = watchPageErrors(page)
+    await openPlanner(page)
+    await goToStep(page, 'Openings & Appliances')
+    await page.getByRole('button', { name: 'Range', exact: true }).click()
+    await page.locator('[data-testid="plan-svg-lower"] [data-sku="RANGE30"]').click()
+    await goToStep(page, 'Cabinets & Fillers')
+    await page.locator('[data-testid="plan-svg-lower"] [data-sku="RANGE30"]').click()
+    await expect(page.getByTestId('end-panel-left')).toHaveCount(0)
+    await expect(page.getByTestId('end-panel-right')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Wall/Uppers', exact: true }).click()
+    await page.getByPlaceholder('SKU or keyword').fill('30GR')
+    await page.locator('.sku-row').filter({ has: page.locator('strong', { hasText: /^30GR$/ }) }).click()
+    await expect(page.locator('[data-testid="plan-svg-upper"] [data-sku="30GR"]')).toBeVisible()
+    await expect(page.locator('[data-testid="elev-svg"] .cabinet-faces[data-sku="30GR"]')).toHaveCount(0)
+    await page.locator('[data-testid="plan-svg-upper"] [data-sku="30GR"]').click()
+    await expect(page.getByTestId('end-panel-left')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Fillers & Panels', exact: true }).click()
+    await page.getByPlaceholder('SKU or keyword').fill('WF342')
+    await page.locator('.sku-row').filter({ has: page.locator('strong', { hasText: /^WF342$/ }) }).click()
+    await page.locator('[data-testid="plan-svg-upper"] [data-sku="WF342"]').click()
+    await expect(page.getByTestId('end-panel-left')).toHaveCount(0)
+
+    expect(errors, errors.join('\n')).toEqual([])
+  })
 })

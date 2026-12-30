@@ -1,14 +1,10 @@
 /** Rock-solid inch math using 32nds of an inch as integer units. */
 
-export const UNITS_PER_INCH = 32
+const UNITS_PER_INCH = 32
 
 export function snapInches(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.round(value * UNITS_PER_INCH) / UNITS_PER_INCH
-}
-
-export function inchesEqual(a: number, b: number): boolean {
-  return snapInches(a) === snapInches(b)
 }
 
 export function addInches(...values: number[]): number {
@@ -17,10 +13,6 @@ export function addInches(...values: number[]): number {
 
 export function subInches(a: number, b: number): number {
   return snapInches(a - b)
-}
-
-export function mulInches(a: number, b: number): number {
-  return snapInches(a * b)
 }
 
 const FRACTION_RE = /^([+-]?\d+)\s*\/\s*(\d+)$/
@@ -79,16 +71,6 @@ export function formatInches(value: number, opts?: { suffix?: boolean; maxDecima
     body = abs.toFixed(maxDecimals).replace(/\.?0+$/, '')
   }
   return `${sign}${body}${suffix ? '"' : ''}`
-}
-
-export function formatFeetInches(value: number): string {
-  const snapped = snapInches(value)
-  const sign = snapped < 0 ? '-' : ''
-  const abs = Math.abs(snapped)
-  const feet = Math.floor(abs / 12)
-  const inches = snapInches(abs - feet * 12)
-  if (feet === 0) return `${sign}${formatInches(inches)}`
-  return `${sign}${feet}'-${formatInches(inches)}`
 }
 
 export function clamp(value: number, min: number, max: number): number {

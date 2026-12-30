@@ -1,6 +1,9 @@
-import { migrateLayoutToProject } from './project'
+import { layoutHasWork, migrateLayoutToProject, projectHasWork } from './project'
+import { isRecord } from './records'
 import type { HouseProject, Layout, SavedLayoutIndex } from './types'
 import { MAX_SHARE_TEXT_CHARS, validateProject } from './validateLayout'
+
+export { layoutHasWork, projectHasWork }
 
 const INDEX_KEY = 'highland-layout-index-v1'
 const LAYOUT_PREFIX = 'highland-layout-v1:'
@@ -11,23 +14,8 @@ const PROJECT_PREFIX = 'highland-project-v2:'
 const PROJECT_ACTIVE_KEY = 'highland-project-active-v2'
 const PROJECT_BACKUP_KEY = 'highland-project-prelink-backup-v2'
 
-export function layoutHasWork(layout: Layout): boolean {
-  return layout.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0)
-    || Boolean(layout.island?.items.length)
-    || Boolean(layout.trim?.length)
-    || Boolean(layout.upperFinish && layout.upperFinish !== layout.finish)
-}
-
-export function projectHasWork(project: HouseProject): boolean {
-  return project.rooms.some((room) => layoutHasWork(room))
-}
-
 function canUseStorage(): boolean {
   return typeof localStorage !== 'undefined'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function clampText(value: unknown): unknown {
@@ -76,7 +64,7 @@ function clampLayoutText(raw: unknown): unknown {
 }
 
 /** Truncate local/saved names so a stored project still loads after the 120-char share-link cap. */
-export function clampSavedProjectText(raw: unknown): unknown {
+function clampSavedProjectText(raw: unknown): unknown {
   if (!isRecord(raw)) return raw
   if (raw.version === 2 && Array.isArray(raw.rooms)) {
     return {
@@ -133,10 +121,6 @@ export function autosaveProject(project: HouseProject): void {
   localStorage.setItem(PROJECT_ACTIVE_KEY, saved.id)
 }
 
-export function autosaveLayout(layout: Layout): void {
-  autosaveProject(migrateLayoutToProject(layout))
-}
-
 export function saveProject(project: HouseProject): void {
   if (!canUseStorage()) return
   const saved = clampSavedProjectText(project) as HouseProject
@@ -146,10 +130,6 @@ export function saveProject(project: HouseProject): void {
   writeIndex(index)
 }
 
-export function saveLayout(layout: Layout): void {
-  saveProject(migrateLayoutToProject(layout))
-}
-
 export function loadProject(id: string): HouseProject | null {
   if (!canUseStorage()) return null
   const projectRaw = localStorage.getItem(PROJECT_PREFIX + id)
@@ -157,19 +137,6 @@ export function loadProject(id: string): HouseProject | null {
   const layoutRaw = localStorage.getItem(LAYOUT_PREFIX + id)
   if (!layoutRaw) return null
   return parseProject(layoutRaw)
-}
-
-export function loadLayout(id: string): Layout | null {
-  const project = loadProject(id)
-  if (project) return project.rooms.find((room) => room.id === project.activeRoomId) ?? project.rooms[0] ?? null
-  if (!canUseStorage()) return null
-  try {
-    const raw = localStorage.getItem(LAYOUT_PREFIX + id)
-    if (!raw) return null
-    return JSON.parse(raw) as Layout
-  } catch {
-    return null
-  }
 }
 
 export function loadActiveProject(): HouseProject | null {
@@ -186,27 +153,8 @@ export function loadActiveProject(): HouseProject | null {
   return parseProject(raw)
 }
 
-export function loadActiveLayout(): Layout | null {
-  const project = loadActiveProject()
-  if (!project) return null
-  return project.rooms.find((room) => room.id === project.activeRoomId) ?? project.rooms[0] ?? null
-}
-
-export function deleteSavedLayout(id: string): void {
-  if (!canUseStorage()) return
-  localStorage.removeItem(PROJECT_PREFIX + id)
-  localStorage.removeItem(LAYOUT_PREFIX + id)
-  writeIndex(listSavedLayouts().filter((row) => row.id !== id))
-  if (localStorage.getItem(PROJECT_ACTIVE_KEY) === id) localStorage.removeItem(PROJECT_ACTIVE_KEY)
-  if (localStorage.getItem(ACTIVE_KEY) === id) localStorage.removeItem(ACTIVE_KEY)
-}
-
 export function exportProjectJson(project: HouseProject): string {
   return JSON.stringify(project, null, 2)
-}
-
-export function exportLayoutJson(layout: Layout): string {
-  return JSON.stringify(layout, null, 2)
 }
 
 export function importProjectJson(raw: string): HouseProject {
@@ -246,12 +194,12 @@ export function loadPreLinkBackup(): Layout | null {
   return project.rooms.find((room) => room.id === project.activeRoomId) ?? project.rooms[0] ?? null
 }
 
-export function savePreLinkBackupProject(project: HouseProject): void {
+function savePreLinkBackupProject(project: HouseProject): void {
   if (!canUseStorage()) return
   localStorage.setItem(PROJECT_BACKUP_KEY, JSON.stringify(clampSavedProjectText(project)))
 }
 
-export function savePreLinkBackup(layout: Layout): void {
+function savePreLinkBackup(layout: Layout): void {
   savePreLinkBackupProject(migrateLayoutToProject(layout))
 }
 

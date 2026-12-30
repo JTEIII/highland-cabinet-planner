@@ -5,10 +5,10 @@ import { newId } from './ids'
 import { snapInches } from './inches'
 import type { Layout, PlacedItem, RunKind, Wall } from './types'
 
-export const WALL_BUTT_FILLER_IN = 1
-export const FRIDGE_BAY_WIDTH_IN = 39
-export const FRIDGE_SIDE_FILLER_IN = 1.5
-export const FRIDGE_FILLER_HEIGHT_IN = 24
+const WALL_BUTT_FILLER_IN = 1
+const FRIDGE_BAY_WIDTH_IN = 39
+const FRIDGE_SIDE_FILLER_IN = 1.5
+const FRIDGE_FILLER_HEIGHT_IN = 24
 export const FRIDGE_BAY_SPACE_MESSAGE = 'Need 39" of open wall space for a standard fridge bay.'
 
 const EPS = 0.05
@@ -18,7 +18,7 @@ function isFillerItem(item: PlacedItem): boolean {
 }
 
 /** Base, vanity, and wall cabinets that should get a 1" filler when they sit on a wall edge. */
-export function isWallButtCabinet(item: PlacedItem, run: RunKind): boolean {
+function isWallButtCabinet(item: PlacedItem, run: RunKind): boolean {
   if (isFillerItem(item) || isBathFixtureSku(item.sku)) return false
   const sku = getSku(item.sku)
   if (!sku || sku.isAppliance || sku.isPanel || sku.isFiller || sku.isCorner) return false
@@ -65,7 +65,7 @@ function packedChain(items: PlacedItem[], fromStart: boolean): PlacedItem[] {
 }
 
 /** Wall ends that meet an adjoining perpendicular wall. Those inside corners are not wall-butt edges. */
-export function insideCornerEnds(layout: Layout, wall: Wall): { start: boolean; end: boolean } {
+function insideCornerEnds(layout: Layout, wall: Wall): { start: boolean; end: boolean } {
   const links = findCornerLinks(layout.walls).filter((link) => link.wallId === wall.id)
   return {
     start: links.some((link) => link.end === 'start'),
@@ -138,7 +138,7 @@ export function applyDefaultWallFillers(layout: Layout, wallId?: string): Layout
   }
 }
 
-export function fridgeBayFits(wall: Wall, offsetIn: number): boolean {
+function fridgeBayFits(wall: Wall, offsetIn: number): boolean {
   const start = snapInches(offsetIn)
   const end = start + FRIDGE_BAY_WIDTH_IN
   if (start < -EPS || end > wall.lengthIn + EPS) return false

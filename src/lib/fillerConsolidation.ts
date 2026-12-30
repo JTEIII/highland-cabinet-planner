@@ -3,9 +3,9 @@ import { formatInches, snapInches } from './inches'
 import type { Finish, Layout, PlacedItem, RunKind } from './types'
 import { finishForRun } from './finishes'
 
-export const SAW_KERF_IN = 0.125
+const SAW_KERF_IN = 0.125
 
-export type FillerHeight = 30 | 36 | 42 | 96
+type FillerHeight = 30 | 36 | 42 | 96
 
 export interface FillerCut {
   widthIn: number
@@ -18,8 +18,8 @@ export interface FillerCut {
   stockSku?: string
 }
 
-export const MAX_STOCK_FILLER_WIDTH_IN = 6
-export const OVERSIZE_FILLER_NOTE = 'Exceeds 6" max stock filler width — split into multiple pieces'
+const MAX_STOCK_FILLER_WIDTH_IN = 6
+const OVERSIZE_FILLER_NOTE = 'Exceeds 6" max stock filler width — split into multiple pieces'
 
 export interface PackedFillerPiece {
   stockSku: string
@@ -59,7 +59,7 @@ function wallFillerHeight(stockSku: string): FillerHeight | null {
   return null
 }
 
-export function fillerHeightOf(item: PlacedItem, layout: Layout): FillerHeight | null {
+function fillerHeightOf(item: PlacedItem, layout: Layout): FillerHeight | null {
   const stockSku = stockCodeOf(item)
   if (stockSku.startsWith('TF') || item.heightIn >= 84) return 96
   if (item.heightIn === 30 || item.heightIn === 36 || item.heightIn === 42) return item.heightIn
@@ -74,11 +74,11 @@ export function fillerHeightOf(item: PlacedItem, layout: Layout): FillerHeight |
   return 30
 }
 
-export function stockWidthsForHeight(heightIn: FillerHeight): number[] {
+function stockWidthsForHeight(heightIn: FillerHeight): number[] {
   return heightIn === 96 ? [1.5, 3, 6] : [3, 6]
 }
 
-export function stockSkuForFiller(heightIn: FillerHeight, stockWidthIn: number): string {
+function stockSkuForFiller(heightIn: FillerHeight, stockWidthIn: number): string {
   if (heightIn === 96) {
     if (stockWidthIn <= 1.5) return 'TF1.5-96'
     if (stockWidthIn <= 3) return 'TF3-96'

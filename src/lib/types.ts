@@ -22,7 +22,7 @@ export const DOOR_STYLES = [
 
 export type Finish = (typeof FINISHES)[number]
 
-export const PICKER_TABS = [
+const PICKER_TABS = [
   'Base',
   'Drawer Base',
   'Sink Base',
@@ -80,6 +80,8 @@ export interface CatalogItem {
   isPanel: boolean
   isAppliance: boolean
   isSynthetic: boolean
+  /** True when elevation drawings should show door and drawer faces. */
+  hasDoorFace: boolean
   cornerAlongAdjacentIn: number | null
 }
 
@@ -202,7 +204,7 @@ export interface SavedLayoutIndex {
   updatedAt: string
 }
 
-export type WarningSeverity = 'error' | 'warn' | 'info'
+type WarningSeverity = 'error' | 'warn' | 'info'
 
 export interface LayoutWarning {
   id: string

@@ -3,6 +3,7 @@ import { isTrimCatalogSku, MAX_TRIM_ITEMS, MAX_TRIM_NOTE_CHARS, MAX_TRIM_QTY } f
 import { polygonValidationError } from './polygon'
 import { FINISHES, type Finish, type HouseProject, type Island, type Layout, type Opening, type PlanVertex, type PlacedItem, type RoomPresetId, type TrimItem, type UpperHeight, type Wall } from './types'
 import { MAX_PROJECT_ROOMS } from './project'
+import { isRecord } from './records'
 
 export const MAX_SHARE_TEXT_CHARS = 120
 
@@ -34,10 +35,6 @@ const RUNS: ReadonlySet<string> = new Set(['lower', 'upper'])
 const HIGHLAND_CODES = new Set(HIGHLAND_CATALOG.map((item) => item.code))
 const APPLIANCE_SET = new Set<string>(APPLIANCE_CODES)
 const BATH_FIXTURE_SET = new Set<string>(BATH_FIXTURE_CODES)
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 function countPlacedItems(input: Record<string, unknown>): number {
   let count = 0

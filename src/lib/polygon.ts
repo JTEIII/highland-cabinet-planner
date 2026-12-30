@@ -1,11 +1,12 @@
+import { dist } from './distance'
 import { newId } from './ids'
 import type { Layout, Opening, PlanVertex, PlacedItem, Wall } from './types'
 
-export const MIN_POLYGON_VERTICES = 3
-export const MAX_POLYGON_VERTICES = 12
-export const MIN_POLYGON_WALL_IN = 3
-export const POLYGON_CLOSE_TOLERANCE_IN = 0.51
-export const POLYGON_EDGE_MATCH_TOLERANCE_IN = 1e-3
+const MIN_POLYGON_VERTICES = 3
+const MAX_POLYGON_VERTICES = 12
+const MIN_POLYGON_WALL_IN = 3
+const POLYGON_CLOSE_TOLERANCE_IN = 0.51
+const POLYGON_EDGE_MATCH_TOLERANCE_IN = 1e-3
 export const POLYGON_SELF_INTERSECT_MESSAGE =
   'Walls cannot cross each other — adjust the corner coordinates so the outline does not self-intersect.'
 
@@ -46,7 +47,7 @@ export const POLYGON_STARTERS: { id: string; label: string; vertices: PlanVertex
   },
 ]
 
-export function snapPolygonCoord(value: number): number {
+function snapPolygonCoord(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.round(value * 8) / 8
 }
@@ -55,7 +56,7 @@ export function snapPolygonVertices(vertices: PlanVertex[]): PlanVertex[] {
   return vertices.map((vertex) => ({ x: snapPolygonCoord(vertex.x), y: snapPolygonCoord(vertex.y) }))
 }
 
-export function polygonSignedArea(vertices: PlanVertex[]): number {
+function polygonSignedArea(vertices: PlanVertex[]): number {
   let area = 0
   for (let i = 0; i < vertices.length; i++) {
     const a = vertices[i]
@@ -63,10 +64,6 @@ export function polygonSignedArea(vertices: PlanVertex[]): number {
     area += a.x * b.y - b.x * a.y
   }
   return area / 2
-}
-
-function dist(ax: number, ay: number, bx: number, by: number): number {
-  return Math.hypot(ax - bx, ay - by)
 }
 
 function wallEnd(wall: Pick<Wall, 'originX' | 'originY' | 'dirX' | 'dirY' | 'lengthIn'>): PlanVertex {
@@ -156,7 +153,7 @@ function edgesAreAdjacent(i: number, j: number, count: number): boolean {
 }
 
 /** True when any non-adjacent walls cross, touch, or overlap. */
-export function polygonSelfIntersects(vertices: PlanVertex[]): boolean {
+function polygonSelfIntersects(vertices: PlanVertex[]): boolean {
   const loop = dropClosingVertex(vertices)
   const count = loop.length
   if (count < 4) return false

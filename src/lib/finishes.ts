@@ -12,7 +12,3 @@ export function finishForRun(layout: Layout, run: RunKind, island = false): Fini
   if (island || run !== 'upper') return layout.finish
   return upperFinishOf(layout)
 }
-
-export function isTwoTone(layout: Pick<Layout, 'finish' | 'upperFinish'>): boolean {
-  return upperFinishOf(layout) !== layout.finish
-}

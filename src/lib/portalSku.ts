@@ -4,7 +4,7 @@ import type { Finish } from './types'
 const STAR_SKU = /^(DEP|PNL|REP|TF)/
 
 /** Portal catalog body: panel, skin, and tall-filler dimension hyphens become asterisks. */
-export function portalCatalogCode(catalogSku: string): string {
+function portalCatalogCode(catalogSku: string): string {
   if (STAR_SKU.test(catalogSku)) return catalogSku.replaceAll('-', '*')
   return catalogSku
 }

@@ -125,10 +125,6 @@ export function renameProject(project: HouseProject, name: string): HouseProject
   return { ...project, name }
 }
 
-export function setProjectFinish(project: HouseProject, finish: Finish): HouseProject {
-  return { ...project, defaultFinish: finish }
-}
-
 export function setRoomFinish(project: HouseProject, roomId: string, finish: Finish): HouseProject {
   return {
     ...project,
@@ -154,8 +150,15 @@ export function setRoomUpperFinish(project: HouseProject, roomId: string, upperF
   }
 }
 
+export function layoutHasWork(layout: Layout): boolean {
+  return layout.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0)
+    || Boolean(layout.island?.items.length)
+    || Boolean(layout.trim?.length)
+    || Boolean(layout.upperFinish && layout.upperFinish !== layout.finish)
+}
+
 export function projectHasWork(project: HouseProject): boolean {
-  return project.rooms.some((room) => room.walls.some((wall) => wall.items.length > 0 || wall.openings.length > 0) || Boolean(room.island?.items.length) || Boolean(room.trim?.length) || Boolean(room.upperFinish && room.upperFinish !== room.finish))
+  return project.rooms.some((room) => layoutHasWork(room))
 }
 
 export function roomHasUpperItems(layout: Layout): boolean {
